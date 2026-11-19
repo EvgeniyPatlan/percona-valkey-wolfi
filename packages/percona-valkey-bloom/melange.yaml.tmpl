@@ -1,0 +1,110 @@
+package:
+  name: percona-valkey-bloom
+  version: "@@bloom_version@@"
+  epoch: 0
+  description: valkey-bloom @@bloom_version@@, the Bloom filter module (libvalkey_bloom.so, BF.* commands)
+  copyright:
+    # valkey-bloom BSD-3-Clause; the crates compiled in are MIT/Apache-2.0 (Cargo.lock)
+    - license: BSD-3-Clause
+  resources:
+    cpu: 8
+    memory: 8Gi
+  dependencies:
+    runtime:
+      - percona-valkey
+      - valkey-modules-abi=@@valkey_modules_abi@@
+
+# Mirrors bloom/rpm/percona-valkey-bloom.spec of valkey-packaging at valkey_packaging_commit: `cargo build --release`
+# of the tag with the crate set Percona vendored. The tag has no Cargo.lock; Percona's source tarball carries the one
+# `cargo vendor` resolved (packages/percona-valkey-bloom/Cargo.lock, sha256 pinned as bloom_cargo_lock_sha256). The
+# crates are fetched from crates.io against that lock (checksums in the lock) instead of a vendor directory.
+# Toolchain: Wolfi's rust-1.100 (Percona: rustup stable); libclang for the valkey-module crate's bindgen step.
+environment:
+  contents:
+    repositories:
+      - https://packages.wolfi.dev/os
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    packages:
+      - wolfi-base
+      - build-base
+      - busybox
+      - bash
+      - git
+      - pkgconf
+      - rust-1.100
+      - clang-21
+
+pipeline:
+  - uses: git-checkout
+    with:
+      repository: https://github.com/valkey-io/valkey-bloom
+      tag: "@@bloom_tag@@"
+      expected-commit: "@@bloom_commit@@"
+      destination: bloom-src
+      depth: 1
+
+  - name: Lock file and crates
+    runs: |
+      set -eu
+      echo "@@bloom_cargo_lock_sha256@@  Cargo.lock" | sha256sum -c -
+      cp Cargo.lock bloom-src/Cargo.lock
+      export CARGO_HOME=/var/cache/melange/cargo
+      cd bloom-src
+      cargo fetch --locked
+
+  # Reproducibility: the crate registry and the source tree are remapped out of the binary (panic locations);
+  # SOURCE_DATE_EPOCH from the tag.
+  - name: Build (cargo, release)
+    runs: |
+      set -eu
+      export SOURCE_DATE_EPOCH=@@bloom_source_date_epoch@@
+      export CARGO_HOME=/var/cache/melange/cargo
+      LIBCLANG_PATH=$(dirname "$(find /usr/lib -name 'libclang.so*' | sort | head -n1)")
+      export LIBCLANG_PATH
+      cd bloom-src
+      export RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=$(pwd)=/build/valkey-bloom"
+      cargo --version
+      cargo build --release --frozen
+
+  - name: Install
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -Dm0755 bloom-src/target/release/libvalkey_bloom.so "$d/usr/lib/valkey/modules/libvalkey_bloom.so"
+      install -Dm0644 bloom-src/LICENSE "$d/usr/share/licenses/percona-valkey-bloom/LICENSE"
+
+  - uses: strip
+
+  - name: Build-path leak scan
+    runs: |
+      bash build-tools/check-build-path-leaks.sh "${{targets.destdir}}" "$(pwd)"
+
+test:
+  environment:
+    contents:
+      repositories:
+        - https://packages.wolfi.dev/os
+      keyring:
+        - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+      packages:
+        - wolfi-base
+        - busybox
+        - percona-valkey
+        - percona-valkey-tools
+        - percona-valkey-bloom
+  pipeline:
+    - name: the module loads and answers BF.ADD / BF.EXISTS
+      runs: |
+        valkey-server --port 6390 --daemonize yes --dir /tmp --logfile /tmp/vk.log \
+          --loadmodule /usr/lib/valkey/modules/libvalkey_bloom.so
+        for i in $(seq 1 30); do valkey-cli -p 6390 ping 2>/dev/null | grep -q PONG && break; sleep 1; done
+        cat /tmp/vk.log
+        valkey-cli -p 6390 module list | grep -q bf
+        test "$(valkey-cli -p 6390 BF.ADD f a)" = 1
+        test "$(valkey-cli -p 6390 BF.EXISTS f a)" = 1
+        test "$(valkey-cli -p 6390 BF.EXISTS f b)" = 0
+        valkey-cli -p 6390 shutdown nosave || true
+
+update:
+  enabled: false

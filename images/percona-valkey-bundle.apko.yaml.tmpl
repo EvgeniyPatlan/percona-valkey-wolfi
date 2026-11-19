@@ -1,0 +1,117 @@
+# percona-valkey-bundle:9.1 - drop-in replacement for the official percona/valkey-bundle:9.1.x (UBI 9 minimal,
+# valkey-packaging docker/Dockerfile.bundle at valkey_packaging_commit): the server image's content plus the
+# percona-valkey-bundle meta package (json, bloom, search, ldap and audit modules in /usr/lib/valkey/modules, which is
+# also /usr/lib64/valkey/modules, the rpm path) and /usr/local/bin/bundle-docker-entrypoint.sh, which passes
+# --loadmodule for every installed module. The official 9.1.2 bundle has four modules (audit came with the 9.1.3
+# packaging branch). Differences: docs/deviations.md.
+contents:
+  repositories:
+    - https://packages.wolfi.dev/os
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+  packages:
+    - wolfi-baselayout
+    - busybox
+    - bash
+    - coreutils
+    - findutils
+    - gawk
+    - procps
+    - gnutar
+    - setpriv
+    # getent (UBI's glibc-common), which cluster scripts use for address lookups
+    - posix-libc-utils
+    # the Dockerfile: microdnf install glibc-langpack-en
+    - glibc-locale-en
+    - tzdata
+    - ca-certificates-bundle
+    - percona-valkey
+    - percona-valkey-sentinel
+    - percona-valkey-tools
+    - percona-valkey-bundle
+    - percona-valkey-docker-scripts-bundle
+
+# the rpm's %pre: useradd -r -g valkey -d /var/lib/valkey -s /sbin/nologin valkey (998:998 on the official image)
+accounts:
+  groups:
+    - groupname: valkey
+      gid: @@valkey_gid@@
+  users:
+    - username: valkey
+      uid: @@valkey_uid@@
+      gid: @@valkey_gid@@
+      homedir: /var/lib/valkey
+      shell: /sbin/nologin
+  run-as: valkey
+
+# the Dockerfile: RUN mkdir /data && chown valkey:valkey /data; VOLUME /data; WORKDIR /data
+paths:
+  - path: /data
+    type: directory
+    uid: @@valkey_uid@@
+    gid: @@valkey_gid@@
+    permissions: 0o755
+  # apko does not keep the owners recorded in the apks: the rpm's %files owners, set again
+  - path: /etc/valkey/default.conf
+    type: permissions
+    uid: 0
+    gid: @@valkey_gid@@
+    permissions: 0o640
+  - path: /etc/valkey/includes/valkey.defaults.conf
+    type: permissions
+    uid: 0
+    gid: @@valkey_gid@@
+    permissions: 0o640
+  - path: /etc/valkey/sentinel-default.conf
+    type: permissions
+    uid: 0
+    gid: @@valkey_gid@@
+    permissions: 0o660
+  - path: /etc/valkey/includes/sentinel.defaults.conf
+    type: permissions
+    uid: 0
+    gid: @@valkey_gid@@
+    permissions: 0o640
+  - path: /var/lib/valkey
+    type: permissions
+    uid: @@valkey_uid@@
+    gid: @@valkey_gid@@
+    permissions: 0o750
+  - path: /var/lib/valkey/default
+    type: permissions
+    uid: @@valkey_uid@@
+    gid: @@valkey_gid@@
+    permissions: 0o750
+  - path: /var/log/valkey
+    type: permissions
+    uid: @@valkey_uid@@
+    gid: @@valkey_gid@@
+    permissions: 0o750
+  - path: /var/log/valkey/default
+    type: permissions
+    uid: @@valkey_uid@@
+    gid: @@valkey_gid@@
+    permissions: 0o750
+
+volumes:
+  - /data
+
+entrypoint:
+  command: /usr/local/bin/bundle-docker-entrypoint.sh
+cmd: valkey-server
+work-dir: /data
+
+environment:
+  PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  container: oci
+  VALKEY_VERSION: "@@valkey_version@@"
+
+annotations:
+  org.opencontainers.image.title: Percona Valkey Bundle
+  org.opencontainers.image.description: Percona Valkey @@bundle_version@@ with the json, bloom, search, ldap and audit modules, built from source on Wolfi (drop-in for percona/valkey-bundle:@@valkey_series@@). Not an official Percona image.
+  org.opencontainers.image.version: "@@bundle_version@@"
+  org.opencontainers.image.source: https://github.com/valkey-io/valkey-bundle
+  org.opencontainers.image.licenses: BSD-3-Clause AND Apache-2.0 AND MIT AND Unicode-3.0
+
+archs:
+  - x86_64

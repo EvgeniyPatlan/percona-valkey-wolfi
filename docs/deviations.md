@@ -1,0 +1,41 @@
+# Deviations from the official images and Percona's builds
+
+Every intended difference between these Wolfi builds and the official images (`percona/valkey:9.1.x`,
+`percona/valkey-bundle:9.1.x`, the UBI 9 variants) or Percona's rpm builds (`percona/valkey-packaging`, branch
+`9.1.3`), with its reason. Anything not listed here is meant to be the same; the image tests
+(`tests/image/valkey.bats`, `tests/image/bundle.bats`) run the same checks against the official images and look for
+it. Nothing here has been built yet: entries marked *to confirm* depend on the first build.
+
+| Component | Official | This build | Why |
+|---|---|---|---|
+| Base | UBI 9 minimal (RHEL 9.8), microdnf and rpm | Wolfi, one layer per image, no package manager | the point of the project: current packages, no unused base content |
+| Version compared against | `percona/valkey:9.1.2` and `percona/valkey-bundle:9.1.2` (newest GA) | 9.1.3 (Percona's `testing` channel and `perconalab/valkey:9.1.3`) | the analysis target; the version fields are compared with `perconalab/valkey:9.1.3` (same server version), the rest with the 9.1.2 GA images |
+| OpenSSL | 3.5 (EL9) | 4.0 (Wolfi default, `valkey_openssl_dev`) | Valkey 9.1.3 builds with it (upstream fixes #4016, #4064; Wolfi's own valkey-9.1 package). The TLS test runs replication against the OpenSSL 3 upstream image in both directions |
+| valkey-ldap OpenSSL crates | `openssl-sys` 0.9.107 and `openssl` 0.10.72 of the tag's `Cargo.lock` (vendored, built against EL9's OpenSSL 3) | `openssl-sys` 0.9.114 and `openssl` 0.10.78 (`ldap_cargo_bumps`), linked against OpenSSL 4.0 | 0.9.107 aborts on OpenSSL 4 at build time; 0.9.114 is the first release with 4.x support. Nothing else in the lock changes (the recipe checks). Fallback, if it fails: `ldap_openssl_dev: openssl-dev~3.6` and no bumps (two libssl in the bundle image) |
+| valkey-bloom crates | vendored at source-tarball time (`cargo vendor`, no lock in the tag) | the same `Cargo.lock`, taken from Percona's source rpm (`percona-valkey-bloom-1.0.1-3`), fetched with `--locked` | same crate versions, reproducible without a vendor tarball |
+| Rust | rustup stable (bloom), rustup 1.87.0 (ldap) | Wolfi `rust-1.100` | build everything from Wolfi packages |
+| GCC / CMake | EL9 gcc 11 (gcc-toolset for search), CMake 3.26 | Wolfi gcc 15, `cmake-3` (3.31) | build everything from Wolfi packages; CMake 3 because CMake 4 rejects RapidJSON's `cmake_minimum_required(2.8)` and changes old policies (fallback: `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`) |
+| `USE_SYSTEM_JEMALLOC=yes` | passed, no effect (upstream has no such variable): bundled jemalloc 5.3.0 | not passed; bundled jemalloc 5.3.0 | same binary result, stated explicitly (`malloc=jemalloc-5.3.0` is tested) |
+| `valkey-server --version` `build=` | hash of `uname -n`-`date` | hash of `SOURCE_DATE_EPOCH` | reproducible builds (`mkreleasehdr.sh` supports it); `v=`, `sha=00000000:0`, `malloc=`, `bits=` are the same and tested |
+| modules directory | `/usr/lib64/valkey/modules` | `/usr/lib/valkey/modules`; `/usr/lib64` is a symlink to `/usr/lib` in `wolfi-baselayout`, so the rpm path works | Wolfi is not multilib |
+| `bundle-docker-entrypoint.sh` | scans `/usr/lib64/valkey/modules` and `/usr/lib/valkey/modules` | scans `/usr/lib64/valkey/modules` once; a config naming either path counts as loading the module | both names are one directory on Wolfi: the unchanged script would pass every module twice and the server would refuse to start (`packages/percona-valkey-docker-scripts/bundle-entrypoint-one-module-dir.patch`) |
+| HEALTHCHECK | `valkey-cli ping` (30s/3s/5s/3) | none | apko cannot set it; Kubernetes ignores it (the operator and charts use their own probes). `valkey-cli` is in every image, distroless included |
+| EXPOSE | `6379/tcp` | none | apko cannot set it; it is documentation only (`-p` and Kubernetes ports work the same) |
+| Embedded SBOM files | `/usr/local/valkey.{spdx,cdx}.json`, `/usr/share/percona-valkey*/sbom/` | none; the apko SBOM is attested to the image with cosign | provenance through attestation; the embedded files catalogue the source trees and make trivy report packages that are not in the image (the analysis, section 4) |
+| `logrotate` | pulled in by the rpm (`Requires: logrotate`) | not a dependency (`/etc/logrotate.d/valkey` is still shipped) | nothing rotates logs in a container |
+| `/usr/sbin/redis-*` | links in the compat-redis rpm | not made | Wolfi merges `/usr/sbin` into `/usr/bin`; the `/usr/bin/redis-*` links are in `percona-valkey-compat-redis` (not in the images, as in the official ones) |
+| rpm macros (`macros.valkey`) | in `-devel` | not shipped | not an rpm distribution |
+| Package split | one `percona-valkey` rpm (server, sentinel, tools) | `percona-valkey`, `-sentinel`, `-tools` (the Debian split), all three in the images | the distroless image can take the server and tools without anything else; the image content is the same |
+| `percona-valkey-admin-server` | weak dependency (Recommends) of the bundle rpm; not in the official bundle image | not built | an Electron/Node web UI outside the upstream bundle set |
+| Bundle modules | 9.1.2: json 1.0.2, bloom 1.0.1, search 1.2.0, ldap 1.1.1 | 9.1.3 branch: json 1.0.3, bloom 1.0.1, search 1.2.1, ldap 1.1.1, audit 1.0.0 | the module set of the packaging branch built here; audit joined the bundle on the 9.1.3 branch |
+| valkey-search dependencies | cloned at configure time: gRPC v1.70.1, google benchmark v1.8.3, and the moving `master`/`main` of highwayhash and googletest | the same gRPC and benchmark tags, highwayhash and googletest pinned to their heads at the search 1.2.1 commit's date; all checked out before the build | reproducible, no network inside CMake |
+| Upstream tests in the server build | the whole suite with `--tls`, result ignored (`\|\| true`) | a subset without `--tls` that must pass | a gate rather than a log; the TLS mode of the suite needs the Tcl `tls` package, which Wolfi does not ship (TLS is tested by the package test and `tests/image/valkey.bats`). *To confirm*: the suite on Wolfi's tcl 9.1 (runtest knows 8.5 to 9.0; the helper is started with `tclsh9.1` directly) |
+| Root start in the image | works (setpriv) | works (setpriv) | same; noted because the official `-hardened` variant lacks setpriv |
+| Distroless image | none | `percona-valkey:9.1-distroless`: no shell, no entrypoint script, ENTRYPOINT `valkey-server` | an addition; the environment conveniences (`VALKEY_PASSWORD`, `VALKEY_MAXMEMORY`, `VALKEY_BIND`) and the root start are not available there, options go in as arguments or a config file |
+| `-hardened` variants (DHI Debian, uid 999) | published | not built | out of scope (owner's decision) |
+| valkey-packaging licence | no LICENSE file in the repository | the entrypoint scripts are installed as they are (BSD-3-Clause, from valkey-container) | open question for the owner |
+| valkey-search compiler | gcc-toolset-13 (RHEL), g++-12 (Debian) | Wolfi `gcc-13` with `-fdelete-null-pointer-checks` | Wolfi's GCC defaults to `-fno-delete-null-pointer-checks`, under which the Abseil that gRPC 1.70.1 bundles (lts_20240722) does not compile (a function address compared in a constant expression); the flag restores GCC's normal default, which RHEL and Debian builds have. Wolfi's default GCC fails even with it |
+| valkey-search OpenSSL | the distribution's OpenSSL 3 | OpenSSL 3.6 for this module only (`search_openssl_dev`), the server and the other modules on OpenSSL 4.0 | gRPC 1.70.1 (bundled by valkey-search 1.2.1) does not compile against OpenSSL 4 (`const X509_NAME *` from `X509_CRL_get_issuer`); the module loads libssl.so.3 beside the server's libssl.so.4, so the search and bundle images carry both |
+| Image user | `USER valkey` (the name) | `998` (the uid of the same `valkey` account) | apko writes the numeric uid from `accounts.run-as`; same user, same files |
+| `SSL_CERT_FILE` | not set | `/etc/ssl/certs/ca-certificates.crt` | apko sets it in every image; it points at the system CA bundle the official image also uses |
+| File owners | from the rpm | the same owners, set again by `paths` entries in the apko files | apko does not keep the owners recorded in the apks (the packages carry them; `percona-valkey`'s "Check ownership" step) |

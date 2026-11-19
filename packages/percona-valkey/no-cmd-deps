@@ -1,0 +1,4 @@
+# subpackages that go into the distroless image: no generated cmd:<interpreter> dependencies (scripts/check-no-cmd-deps.sh)
+percona-valkey
+percona-valkey-sentinel
+percona-valkey-tools

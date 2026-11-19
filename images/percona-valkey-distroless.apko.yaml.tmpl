@@ -1,0 +1,101 @@
+# percona-valkey:9.1-distroless - an addition, no official counterpart: valkey-server, valkey-sentinel and the tools
+# (valkey-cli for exec probes, valkey-check-aof/-rdb) on glibc, OpenSSL and libsystemd only. No shell, no package
+# manager, no interpreter, no entrypoint script (apko-build.sh checks the lock file and the image's file list). The
+# entrypoint is valkey-server itself, so the official image's environment conveniences (VALKEY_PASSWORD,
+# VALKEY_MAXMEMORY, VALKEY_BIND) and the root start (setpriv) are not available: pass options as arguments or a
+# config file (`docker run <image> --requirepass x`, `docker run -v $PWD/my.conf:/etc/my.conf <image> /etc/my.conf`).
+# Same user (valkey 998:998), working directory and volume (/data) as the drop-in image. For operators and charts
+# that set everything in args.
+contents:
+  repositories:
+    - https://packages.wolfi.dev/os
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+  packages:
+    - wolfi-baselayout
+    - tzdata
+    - ca-certificates-bundle
+    - percona-valkey
+    - percona-valkey-sentinel
+    - percona-valkey-tools
+
+accounts:
+  groups:
+    - groupname: valkey
+      gid: @@valkey_gid@@
+  users:
+    - username: valkey
+      uid: @@valkey_uid@@
+      gid: @@valkey_gid@@
+      homedir: /var/lib/valkey
+      shell: /sbin/nologin
+  run-as: valkey
+
+paths:
+  - path: /data
+    type: directory
+    uid: @@valkey_uid@@
+    gid: @@valkey_gid@@
+    permissions: 0o755
+  # apko does not keep the owners recorded in the apks: the rpm's %files owners, set again
+  - path: /etc/valkey/default.conf
+    type: permissions
+    uid: 0
+    gid: @@valkey_gid@@
+    permissions: 0o640
+  - path: /etc/valkey/includes/valkey.defaults.conf
+    type: permissions
+    uid: 0
+    gid: @@valkey_gid@@
+    permissions: 0o640
+  - path: /etc/valkey/sentinel-default.conf
+    type: permissions
+    uid: 0
+    gid: @@valkey_gid@@
+    permissions: 0o660
+  - path: /etc/valkey/includes/sentinel.defaults.conf
+    type: permissions
+    uid: 0
+    gid: @@valkey_gid@@
+    permissions: 0o640
+  - path: /var/lib/valkey
+    type: permissions
+    uid: @@valkey_uid@@
+    gid: @@valkey_gid@@
+    permissions: 0o750
+  - path: /var/lib/valkey/default
+    type: permissions
+    uid: @@valkey_uid@@
+    gid: @@valkey_gid@@
+    permissions: 0o750
+  - path: /var/log/valkey
+    type: permissions
+    uid: @@valkey_uid@@
+    gid: @@valkey_gid@@
+    permissions: 0o750
+  - path: /var/log/valkey/default
+    type: permissions
+    uid: @@valkey_uid@@
+    gid: @@valkey_gid@@
+    permissions: 0o750
+
+volumes:
+  - /data
+
+entrypoint:
+  command: /usr/bin/valkey-server
+work-dir: /data
+
+environment:
+  PATH: /usr/sbin:/usr/bin
+  VALKEY_VERSION: "@@valkey_version@@"
+
+annotations:
+  org.opencontainers.image.title: Percona Valkey (distroless)
+  org.opencontainers.image.description: Percona Valkey @@valkey_version@@ built from source on Wolfi, distroless (no shell, no entrypoint script). Not an official Percona image.
+  org.opencontainers.image.version: "@@valkey_version@@"
+  org.opencontainers.image.source: https://github.com/valkey-io/valkey
+  org.opencontainers.image.licenses: BSD-3-Clause
+
+archs:
+  - x86_64
