@@ -15,7 +15,8 @@ PS_ROOT=$(cd "$PS_HELPERS_DIR/../.." && pwd)
 # shellcheck source=../../scripts/lib/common.sh
 source "$PS_ROOT/scripts/lib/common.sh"
 
-VERSION_FILE=${VERSION_FILE:-$PS_ROOT/series/${SERIES:-9.1}/versions.yaml}
+# common.sh defaults VERSION_FILE to series/$SERIES/versions.yaml, relative to the repo root: anchor it there
+[[ $VERSION_FILE == /* ]] || VERSION_FILE=$PS_ROOT/$VERSION_FILE
 REGISTRY=${REGISTRY:-localhost:5003}
 PS_TOOLS_FILE=${PS_TOOLS_FILE:-$PS_ROOT/versions/tools.yaml}
 PS_STATE_DIR=${PS_STATE_DIR:-${BATS_TEST_TMPDIR:-${BATS_FILE_TMPDIR:-$(mktemp -d)}}/ps-state}

@@ -397,14 +397,15 @@ test:
         test "$(valkey-cli -p 6390 get k)" = v
         test "$(valkey-cli -p 6390 eval 'return redis.call("get", KEYS[1])' 1 k)" = v
         valkey-cli -p 6390 save | grep -q OK
-        # 9.2: streaming RDB compression; zstd needs the build's zstd support (refused otherwise), lz4 is vendored
+        # 9.2: streaming RDB compression; zstd needs the build's zstd support (CONFIG SET refuses it otherwise), lz4 is
+        # vendored. Each one writes dump.rdb, which valkey-check-rdb reads back (dbfilename is a protected config).
         for algo in zstd lz4; do
           valkey-cli -p 6390 config set rdbcompression "$algo" | grep -q OK
-          valkey-cli -p 6390 config set dbfilename "$algo.rdb" | grep -q OK
           valkey-cli -p 6390 save | grep -q OK
-          valkey-check-rdb "/tmp/vk/$algo.rdb" | grep -q 'RDB looks OK'
+          valkey-check-rdb /tmp/vk/dump.rdb | grep -q 'RDB looks OK'
         done
-        valkey-cli -p 6390 config set dbfilename dump.rdb | grep -q OK
+        valkey-cli -p 6390 config set rdbcompression yes | grep -q OK
+        valkey-cli -p 6390 save | grep -q OK
         valkey-cli -p 6390 shutdown nosave || true
         valkey-check-rdb /tmp/vk/dump.rdb | grep -q 'RDB looks OK'
         valkey-check-aof /tmp/vk/appendonlydir/appendonly.aof.manifest | grep -qi 'valid'
