@@ -48,7 +48,8 @@ pipeline {
         }
         stage('Preflight') {
             steps {
-                sh 'jenkins/scripts/preflight.sh incremental'
+                // every series: its version file and inputs (the job builds all of them)
+                sh 'for s in $(jenkins/scripts/series.sh); do SERIES=$s jenkins/scripts/preflight.sh incremental; done'
             }
         }
         stage('Restore caches') {
@@ -81,6 +82,7 @@ pipeline {
                 // out/<series>/ci-changed.txt: the images of that series to rebuild; CHANGED: <series>:<image> pairs
                 sh '''
                     make tools-pull registry-up
+                    mkdir -p out
                     : > out/ci-changed.txt
                     for s in $SERIES_LIST; do
                         mkdir -p "out/$s"
