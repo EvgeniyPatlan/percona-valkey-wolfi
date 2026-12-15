@@ -7,12 +7,22 @@
 # Environment: VALKEY_IMAGE / BUNDLE_IMAGE (this series, default $REGISTRY/percona-valkey[-bundle]:<version>),
 # FROM_VERSION_FILE (default series/<upgrade_from_series>/versions.yaml), FROM_VALKEY_IMAGE / FROM_BUNDLE_IMAGE
 # (default $REGISTRY/percona-valkey[-bundle]:<the previous series' version>: build that series first). Docker only.
+# Our previous-series images are optional: on a registry without them (a clean CI agent) their cases are skipped,
+# with a message, and the official images stand in for the rolling upgrade; UPGRADE_REQUIRE_OURS=1 makes them required.
 
 setup_file() {
   load helpers
   load upgrade
-  ps_pull_images "$VALKEY_IMAGE" "$BUNDLE_IMAGE" "$FROM_VALKEY_IMAGE" "$FROM_BUNDLE_IMAGE" "$FROM_OFFICIAL" \
-    "$FROM_OFFICIAL_BUNDLE"
+  ps_pull_images "$VALKEY_IMAGE" "$BUNDLE_IMAGE" "$FROM_OFFICIAL" "$FROM_OFFICIAL_BUNDLE"
+  if ps_pull_images "$FROM_VALKEY_IMAGE" "$FROM_BUNDLE_IMAGE" 2> /dev/null; then
+    export UP_HAVE_OURS=1
+  elif [[ ${UPGRADE_REQUIRE_OURS:-0} == 1 ]]; then
+    echo "upgrade: $FROM_VALKEY_IMAGE / $FROM_BUNDLE_IMAGE not available (build series $FROM_SERIES first)" >&2
+    return 1
+  else
+    echo "# upgrade: our $FROM_SERIES images are not in $REGISTRY: only the official ones are tested" >&3
+    export UP_HAVE_OURS=0
+  fi
 }
 
 setup() {
@@ -31,12 +41,13 @@ teardown() {
   echo "$from -> $to"
   [ "$(printf '%s\n%s\n' "$from" "$to" | sort -V | tail -n1)" = "$to" ]
   [ "$from" != "$to" ]
-  [ "$(up_version "$FROM_VALKEY_IMAGE")" = "$from" ]
+  if [[ $UP_HAVE_OURS == 1 ]]; then [ "$(up_version "$FROM_VALKEY_IMAGE")" = "$from" ]; fi
   [ "$(up_version "$FROM_OFFICIAL")" = "$(from_pin official_valkey_version)" ]
   [ "$(up_version "$VALKEY_IMAGE")" = "$to" ]
 }
 
 @test "RDB and AOF written by our previous-series image open in this series' image" {
+  [[ $UP_HAVE_OURS == 1 ]] || skip "our $FROM_SERIES image is not in $REGISTRY"
   vol=$(ps_volume data)
   c=$(ps_run_d old "$FROM_VALKEY_IMAGE" -v "$vol:/data" -- valkey-server --appendonly yes)
   vk_wait "$c"
@@ -73,7 +84,9 @@ teardown() {
 @test "rolling upgrade: a replica of this series syncs from a previous-series primary, then takes over" {
   net=$(ps_network roll)
   auth=(--requirepass "$VK_PW" --masterauth "$VK_PW")
-  p=$(ps_run_d primary "$FROM_VALKEY_IMAGE" --network "$net" -- valkey-server "${auth[@]}")
+  from=$FROM_VALKEY_IMAGE
+  [[ $UP_HAVE_OURS == 1 ]] || from=$FROM_OFFICIAL
+  p=$(ps_run_d primary "$from" --network "$net" -- valkey-server "${auth[@]}")
   vk_wait "$p" -a "$VK_PW" --no-auth-warning
   up_write "$p" -a "$VK_PW" --no-auth-warning
   r=$(ps_run_d replica "$VALKEY_IMAGE" --network "$net" -- valkey-server "${auth[@]}" --replicaof "$p" 6379)
@@ -88,7 +101,9 @@ teardown() {
 }
 
 @test "bundle: JSON, Bloom and a search index of the previous series are served by this series' bundle" {
-  for from in "$FROM_BUNDLE_IMAGE" "$FROM_OFFICIAL_BUNDLE"; do
+  froms=("$FROM_OFFICIAL_BUNDLE")
+  [[ $UP_HAVE_OURS != 1 ]] || froms+=("$FROM_BUNDLE_IMAGE")
+  for from in "${froms[@]}"; do
     vol=$(ps_volume "b$RANDOM")
     c=$(ps_run_d "oldb$RANDOM" "$from" -v "$vol:/data")
     vk_wait "$c"
