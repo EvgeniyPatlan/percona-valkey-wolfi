@@ -34,7 +34,7 @@ while (($#)); do
 done
 [[ $name =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "bad image name: $name"
 
-version_file=${VERSION_FILE:-versions/valkey.yaml}
+version_file=$VERSION_FILE
 v() { vars_get "$version_file" "$1"; }
 # forbid: packages that must not end up in the image (regex on package names, checked against the lock file
 # before building). distroless=1: after the build the image's file list must not contain a shell or apk either.
@@ -58,14 +58,14 @@ esac
 
 # Absolute paths under $PWD are made relative: the container sees $PWD only as /work (its cwd).
 rel() { if [[ $1 == "$PWD"/* ]]; then printf '%s\n' "${1#"$PWD"/}"; else printf '%s\n' "$1"; fi; }
-images_dir=$(rel "${IMAGES_DIR:-images}")
+images_dir=$(rel "${IMAGES_DIR:-$SERIES_DIR/images}")
 tmpl=$images_dir/$name.apko.yaml.tmpl
 lock=$images_dir/$name.lock.json
-rendered=$(rel "${RENDER_DIR:-out/rendered/images}")/$name.apko.yaml
-out=$(rel "${OUT_IMAGES:-out/images}")/$name
-results=$(rel "${RESULTS_DIR:-out/results}")
-apk_repo=$(rel "${APK_REPO:-out/repo}")
-cache=$(rel "${APKO_CACHE:-out/apko-cache}")
+rendered=$(rel "${RENDER_DIR:-$OUT/rendered/images}")/$name.apko.yaml
+out=$(rel "${OUT_IMAGES:-$OUT/images}")/$name
+results=$(rel "${RESULTS_DIR:-$OUT/results}")
+apk_repo=$(rel "${APK_REPO:-$OUT/repo}")
+cache=$(rel "${APKO_CACHE:-$OUT/apko-cache}")
 APK_PUBKEY=$(rel "$APK_PUBKEY")
 registry=${REGISTRY:-localhost:5003}
 [[ -r $tmpl ]] || die "no image template: $tmpl"
@@ -78,7 +78,7 @@ build_date=$(date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ)
 
 # revision annotation: the last commit that touched the build inputs or the image templates (build_commit in
 # lib/common.sh); committing images/*.lock.json or docs does not change it, so the image digest stays reproducible.
-commit=$(build_commit 'images/*.tmpl') || die "cannot determine the build-input commit (see above)"
+commit=$(build_commit "$SERIES_DIR/images/*.tmpl") || die "cannot determine the build-input commit (see above)"
 
 tags=("$registry/$repo_name:$series$suffix")
 [[ $full == "$series" ]] || tags+=("$registry/$repo_name:$full$suffix")

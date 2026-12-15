@@ -66,14 +66,14 @@ done
 
 # shellcheck source=lib/keys.sh
 . "$here/lib/keys.sh"
-version_file=${VERSION_FILE:-versions/valkey.yaml}
+version_file=$VERSION_FILE
 registry=${REGISTRY:-localhost:5003}
 make_cmd=${MAKE_CMD:-make}
 curl_cmd=${CURL:-curl}
-stamps=${STAMP_DIR:-out/stamps}
-repo=${APK_REPO:-out/repo}/x86_64
-results=${RESULTS_DIR:-out/results}
-images_dir=${IMAGES_DIR:-images}
+stamps=${STAMP_DIR:-$OUT/stamps}
+repo=${APK_REPO:-$OUT/repo}/x86_64
+results=${RESULTS_DIR:-$OUT/results}
+images_dir=${IMAGES_DIR:-$SERIES_DIR/images}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -88,10 +88,10 @@ sha() { sha256sum | cut -d' ' -f1; }
 # pkg_inputs <name>: input hash of a package (recursive over DEPS); leaves the rendered recipe in $tmp/<name>.yaml
 pkg_inputs() {
   local p=$1 d
-  scripts/render.sh "packages/$p/melange.yaml.tmpl" "$version_file" "$tmp/$p.yaml" > /dev/null
+  scripts/render.sh "$SERIES_DIR/packages/$p/melange.yaml.tmpl" "$version_file" "$tmp/$p.yaml" > /dev/null
   {
       echo "rendered"; cat "$tmp/$p.yaml"
-      find "packages/$p" -type f ! -name melange.yaml.tmpl -print0 | sort -z | xargs -0 -r sha256sum
+      find "$SERIES_DIR/packages/$p" -type f ! -name melange.yaml.tmpl -print0 | sort -z | xargs -0 -r sha256sum
       sha256sum scripts/melange-build.sh scripts/check-build-path-leaks.sh scripts/check-no-cmd-deps.sh \
         scripts/render.sh scripts/lib/*.sh
       echo "melange=$(vars_get versions/tools.yaml melange)"

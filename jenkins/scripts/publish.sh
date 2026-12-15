@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # publish.sh <org> <suffix> [image...]: copy built, signed images from the local registry to Docker Hub.
 #
-# For each image (default: all of mk/images.mk IMAGES): the index digest of out/results/<image>.digest and every tag
+# For each image (default: all of mk/images.mk IMAGES): the index digest of $OUT/results/<image>.digest ($OUT is
+# out/<series>, SERIES chooses the series) and every tag
 # the local registry gives that digest; each tag is pushed as <tag><suffix> to $DEST_REGISTRY/<org>/<repo> with
 # `oras copy -r`, which keeps the digest and copies the referrers (the cosign signature and the SBOM attestation
 # bundles). Then, against the pushed digest: every pushed tag must resolve to it, `cosign verify` and
@@ -12,7 +13,7 @@
 # <suffix> -wolfi, optionally followed by -<word> (e.g. -wolfi-ci): never empty, so the official tags are never written
 # Env: COSIGN_PUB (required: public key the images were signed with), SRC_REGISTRY (localhost:5003),
 #      DEST_REGISTRY (docker.io), DOCKER_USER + DOCKER_PASS (registry login; both unset = anonymous, for tests),
-#      DEST_PLAIN_HTTP=1 (a plain-HTTP destination, tests only), RESULTS_DIR (out/results), DRY_RUN=1 (print the
+#      DEST_PLAIN_HTTP=1 (a plain-HTTP destination, tests only), RESULTS_DIR ($OUT/results), DRY_RUN=1 (print the
 #      plan, push nothing), CURL (curl).
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -30,7 +31,7 @@ allowed=" ${ALLOWED_ORGS:-percona perconalab} "
 [[ $suffix =~ ^-wolfi(-[a-z0-9]+)*$ ]] || die "bad suffix '$suffix': must be -wolfi or -wolfi-<word>"
 src=${SRC_REGISTRY:-localhost:5003}
 dest=${DEST_REGISTRY:-docker.io}
-results=${RESULTS_DIR:-out/results}
+results=${RESULTS_DIR:-$OUT/results}
 curl_cmd=${CURL:-curl}
 images=("$@")
 ((${#images[@]})) || read -r -a images <<< "$(images_list)"

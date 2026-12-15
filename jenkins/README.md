@@ -7,8 +7,8 @@ unchanged except for the SCM URL. The jobs only drive the repo's own `make` targ
 
 | Job | Trigger | Runs | Publishes |
 |---|---|---|---|
-| `valkey-wolfi-release` | by hand | `RELEASE=1 make all`, then `jenkins/scripts/publish.sh` | only with `PUBLISH`: `docker.io/<DOCKER_ORG>/<repo>:<tag>-wolfi` |
-| `valkey-wolfi-incremental` | GitHub push to `main` | `scripts/build.sh`, then the suites, CVE gate and signing of the images it rebuilt | `docker.io/perconalab/<repo>:<tag>-wolfi-ci` (and `<full version>-<build number>-wolfi-ci`) |
+| `valkey-wolfi-release` | by hand, one `SERIES` per run | `RELEASE=1 make all`, then `jenkins/scripts/publish.sh` | only with `PUBLISH`: `docker.io/<DOCKER_ORG>/<repo>:<tag>-wolfi` |
+| `valkey-wolfi-incremental` | GitHub push to `main` | `scripts/build.sh` for every series (`jenkins/scripts/series.sh`), then the suites, CVE gate and signing of the images it rebuilt | `docker.io/perconalab/<repo>:<tag>-wolfi-ci` (and `<full version>-<build number>-wolfi-ci`) |
 
 Every published tag ends in `-wolfi` (`publish.sh` refuses any other suffix), so the official images' tags are never
 written. Images keep their digest on the way to Docker Hub (`oras copy -r` copies the image with its cosign signature
@@ -49,7 +49,7 @@ and SBOM attestation bundles); `publish.sh` verifies the local image before the 
 5. **Jobs**: `jenkins-jobs update jenkins/valkey-wolfi-*.yml` (JJB), then a GitHub webhook to Jenkins for the
    incremental job's push trigger.
 6. **First release**: `valkey-wolfi-release` with `RELOCK` checked. It builds the packages, re-resolves the image lock
-   files and archives them; commit `images/*.lock.json`. Then run it with `PUBLISH` unchecked (a full dry run: build,
+   files and archives them; commit `series/<series>/images/*.lock.json`. Then run it with `PUBLISH` unchecked (a full dry run: build,
    every gate, signing), and with `PUBLISH` checked to push. The preflight stage stops a release in seconds when a
    lock file or a public key is missing, when the build inputs have uncommitted changes, or when the agent
    lacks disk or privileged Docker.
@@ -61,7 +61,7 @@ and SBOM attestation bundles); `publish.sh` verifies the local image before the 
 | Prefix | Entries | Saved by | Restored by |
 |---|---|---|---|
 | `shared/` | `sources`, `out/cache/git`, `out/cache/ccache`, `out/cache/cargo` | release, incremental | release, incremental |
-| `incremental/` | `out/repo`, `out/stamps`, `out/results`, `out/images`, `out/ci-locks` (generated lock files), the local registry volume | incremental | incremental |
+| `incremental/` | per series `out/<series>/{repo,stamps,results,images,ci-locks}` (`ci-locks`: generated lock files), the local registry volume | incremental | incremental |
 
 A release never restores packages or images: it builds everything. Uploads go to `<object>.partial` and are renamed
 only after tar and upload succeeded; a failed restore removes what it extracted. A cache problem is a warning, never a

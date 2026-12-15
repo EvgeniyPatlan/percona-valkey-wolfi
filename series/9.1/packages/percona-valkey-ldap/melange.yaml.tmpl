@@ -23,9 +23,9 @@ package:
 # at build time, so ldap_cargo_bumps raises openssl-sys and openssl to the first releases that support 4.x (cargo
 # update --precise, nothing else in the lock may change) and the module links Wolfi's default OpenSSL 4.0, like the
 # server. Fallback if that fails: build this module alone against OpenSSL 3 - set ldap_openssl_dev to
-# "openssl-dev~3.6" and ldap_cargo_bumps to "" in versions/valkey.yaml (a per-component OpenSSL 3 pin, as in
+# "openssl-dev~3.6" and ldap_cargo_bumps to "" in versions.yaml (a per-component OpenSSL 3 pin, as in
 # percona-server-mongodb-wolfi); the module then loads libssl.so.3 next to the server's libssl.so.4 (symbol-versioned,
-# separate libraries) and the image carries both (docs/deviations.md).
+# separate libraries) and the image carries both (deviations.md).
 environment:
   contents:
     repositories:

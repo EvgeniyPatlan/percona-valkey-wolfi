@@ -21,7 +21,7 @@ usage() { die "usage: melange-build.sh <name> [--workspace-root <dir>] [--out <r
 (($#)) || usage
 name=$1
 shift
-ws_root=out/workspace repo=out/repo cache=1 deps=
+ws_root=$OUT/workspace repo=$OUT/repo cache=1 deps=
 while (($#)); do
   case $1 in
     --workspace-root) (($# >= 2)) || usage; ws_root=$2; shift 2 ;;
@@ -35,11 +35,11 @@ done
 rel() { if [[ $1 == "$PWD"/* ]]; then printf '%s\n' "${1#"$PWD"/}"; else printf '%s\n' "$1"; fi; }
 [[ $name =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "bad package name: $name"
 
-version_file=${VERSION_FILE:-versions/valkey.yaml}
-pkgdir=${PKG_DIR:-packages}/$name
+version_file=$VERSION_FILE
+pkgdir=${PKG_DIR:-$SERIES_DIR/packages}/$name
 tmpl=$pkgdir/melange.yaml.tmpl
-stage=${STAGE_DIR:-out/stage}/$name
-rendered=${RENDER_DIR:-out/rendered/packages}/$name.yaml
+stage=${STAGE_DIR:-$OUT/stage}/$name
+rendered=${RENDER_DIR:-$OUT/rendered/packages}/$name.yaml
 sources=${SOURCES_DIR:-sources}
 deps=$(rel "${deps:-$repo}")
 ws_root=$(rel "$ws_root") repo=$(rel "$repo") sources=$(rel "$sources") stage=$(rel "$stage")
@@ -171,9 +171,9 @@ if ((cache)) && [[ ${GIT_MIRRORS:-1} != 0 && -d $cache_dir/git ]]; then
   fi
 fi
 if ((${#envs[@]})); then
-  envfile=out/melange.env
-  ((cache)) || envfile=out/melange-nocache.env
-  mkdir -p out
+  envfile=$OUT/melange.env
+  ((cache)) || envfile=$OUT/melange-nocache.env
+  mkdir -p "$OUT"
   printf '%s\n' "${envs[@]}" > "$envfile"
   args+=(--env-file "$envfile")
 fi

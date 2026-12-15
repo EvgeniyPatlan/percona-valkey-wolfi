@@ -5,7 +5,7 @@ package:
   description: Entrypoint of the official percona/valkey image (valkey-packaging docker/docker-entrypoint.sh at a pinned commit)
   copyright:
     # derived from valkey-container's entrypoint (BSD-3-Clause); valkey-packaging itself has no LICENSE file
-    # (docs/deviations.md, open licence question)
+    # (deviations.md, open licence question)
     - license: BSD-3-Clause
   dependencies:
     runtime:
@@ -47,7 +47,7 @@ subpackages:
   # (bundle-entrypoint-one-module-dir.patch): the script scans /usr/lib64/valkey/modules and /usr/lib/valkey/modules,
   # which are the same directory on Wolfi (lib64 is a symlink to lib), so it would pass every module twice and the
   # server would refuse to start; it scans the rpm path once, and a config naming either path counts as loading the
-  # module (docs/deviations.md).
+  # module (deviations.md).
   - name: percona-valkey-docker-scripts-bundle
     description: Entrypoint of the official percona/valkey-bundle image (docker/bundle-docker-entrypoint.sh)
     dependencies:

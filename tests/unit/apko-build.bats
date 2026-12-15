@@ -73,7 +73,7 @@ STUB
 @test "reproducible inputs: build date from source_date_epoch, no VCS autodetect, revision annotation" {
   run "$ROOT/scripts/apko-build.sh" percona-valkey
   [ "$status" -eq 0 ]
-  epoch=$(grep '^source_date_epoch' "$ROOT/versions/valkey.yaml" | tr -dc 0-9)
+  epoch=$(grep '^source_date_epoch' "$ROOT/series/9.1/versions.yaml" | tr -dc 0-9)
   date=$(date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ)
   for verb in build publish; do
     line=$(grep -E -- " $verb " "$TMP/calls")
@@ -143,11 +143,11 @@ STUB
   [ ! -e "$TMP/calls" ]
 }
 
-# mkgit_img <dir>: repo whose first commit touches a build input (images/*.tmpl)
+# mkgit_img <dir>: repo whose first commit touches a build input (series/9.1/images/*.tmpl)
 mkgit_img() {
-  mkdir -p "$1/images"
+  mkdir -p "$1/series/9.1/images"
   git -C "$1" init -q
-  echo t > "$1/images/percona-valkey.apko.yaml.tmpl"
+  echo t > "$1/series/9.1/images/percona-valkey.apko.yaml.tmpl"
   git -C "$1" add -A
   git -C "$1" -c user.email=a@b -c user.name=a commit -q -m x
 }
@@ -157,7 +157,7 @@ mkgit_img() {
   g="$TMP/git"
   mkgit_img "$g"
   sha=$(git -C "$g" rev-parse HEAD)
-  touch "$g/images/new.apko.yaml.tmpl"
+  touch "$g/series/9.1/images/new.apko.yaml.tmpl"
   GIT_REPO="$g" run "$ROOT/scripts/apko-build.sh" percona-valkey
   [ "$status" -eq 0 ]
   grep -q -- "org.opencontainers.image.revision:$sha-dirty" "$TMP/calls"
@@ -173,10 +173,10 @@ mkgit_img() {
   mkgit_img "$g"
   sha=$(git -C "$g" rev-parse HEAD)
   mkdir -p "$g/docs"
-  echo l > "$g/images/percona-valkey.lock.json"; echo d > "$g/docs/x.md"
+  echo l > "$g/series/9.1/images/percona-valkey.lock.json"; echo d > "$g/docs/x.md"
   git -C "$g" add -A
   git -C "$g" -c user.email=a@b -c user.name=a commit -q -m "chore: image lock files"
-  touch "$g/images/percona-valkey-distroless.lock.json" "$g/docs/y.md"
+  touch "$g/series/9.1/images/percona-valkey-distroless.lock.json" "$g/docs/y.md"
   echo '{}' > "$TMP/img/percona-valkey.lock.json"   # RELEASE=1 needs a committed lock in IMAGES_DIR
   GIT_REPO="$g" RELEASE=1 run "$ROOT/scripts/apko-build.sh" percona-valkey
   [ "$status" -eq 0 ]
@@ -216,8 +216,8 @@ mkgit_img() {
 
 
 @test "tags: series and full version, -distroless suffix in the same repository; registry overridable" {
-  ver=$(grep '^valkey_version:' "$ROOT/versions/valkey.yaml" | cut -d'"' -f2)
-  series=$(grep '^valkey_series:' "$ROOT/versions/valkey.yaml" | cut -d'"' -f2)
+  ver=$(grep '^valkey_version:' "$ROOT/series/9.1/versions.yaml" | cut -d'"' -f2)
+  series=$(grep '^valkey_series:' "$ROOT/series/9.1/versions.yaml" | cut -d'"' -f2)
   REGISTRY=reg.example:5001 run "$ROOT/scripts/apko-build.sh" percona-valkey-distroless
   [ "$status" -eq 0 ]
   line=$(grep -E -- ' publish ' "$TMP/calls")
@@ -231,7 +231,7 @@ mkgit_img() {
 }
 
 @test "bundle image: its own repository, series and bundle version tags (+ BUILD_ID), the server's commit time" {
-  vf=$ROOT/versions/valkey.yaml
+  vf=$ROOT/series/9.1/versions.yaml
   v=$(grep '^bundle_version:' "$vf" | cut -d'"' -f2)
   series=$(grep '^valkey_series:' "$vf" | cut -d'"' -f2)
   epoch=$(grep '^source_date_epoch:' "$vf" | cut -d'"' -f2)

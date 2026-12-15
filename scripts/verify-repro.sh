@@ -8,7 +8,7 @@
 #   `docker buildx imagetools inspect --format '{{.Manifest.Digest}}' <ref>`.
 # --subset-of-b: only compare names present in B (a per-package repro repo); names only in A are not reported.
 # apks: prints "OK|DIFF|ONLY-IN-A|ONLY-IN-B <apk name without .apk>"; exit 1 on anything but OK. For each DIFF
-# runs diffoscope on that pair only -> ${RESULTS_DIR:-out/results}/diffoscope-<name>.html.
+# runs diffoscope on that pair only -> ${RESULTS_DIR:-$OUT/results}/diffoscope-<name>.html.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
@@ -47,7 +47,7 @@ content_hashes() {
 
 # diffoscope_pair <name> <a> <b>: paths under $PWD are given container-relative (/work/...), others are mounted.
 diffoscope_pair() {
-  local name=$1 a=$2 b=$3 results=${RESULTS_DIR:-out/results} p
+  local name=$1 a=$2 b=$3 results=${RESULTS_DIR:-$OUT/results} p
   local -a mounts=() paths=()
   mkdir -p "$results"
   results=$(cd "$results" && pwd)

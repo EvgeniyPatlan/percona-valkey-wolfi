@@ -1,4 +1,5 @@
-// valkey-wolfi-release: full release build of the three Wolfi images and their publication on Docker Hub.
+// valkey-wolfi-release: full release build of the three Wolfi images of one series (SERIES: series/<series>/, the
+// Valkey line) and their publication on Docker Hub.
 // RELEASE=1 make all (packages twice for the reproducibility check, every image test suite, CVE gate,
 // signing), then jenkins/scripts/publish.sh: every tag as <tag>-wolfi on docker.io/<DOCKER_ORG>, digests unchanged,
 // signatures and SBOM attestations verified there. See jenkins/README.md for the agent and the credentials.
@@ -14,6 +15,8 @@ pipeline {
         string(name: 'GIT_REPO', defaultValue: 'https://github.com/EvgeniyPatlan/percona-valkey-wolfi.git',
             description: 'Repository to build')
         string(name: 'GIT_BRANCH', defaultValue: 'main', description: 'Branch or tag to build')
+        // one choice per series/<series>/ (tests/unit/jenkins.bats keeps them in step); the first is the default
+        choice(name: 'SERIES', choices: ['9.1'], description: 'Valkey series to build: series/<series>/')
         choice(name: 'DOCKER_ORG', choices: ['perconalab', 'percona'], description: 'Docker Hub organisation to push to')
         booleanParam(name: 'PUBLISH', defaultValue: false,
             description: 'Push to Docker Hub after every gate passed (off: build, test, scan and sign only)')
@@ -33,6 +36,8 @@ pipeline {
     environment {
         AWS_CREDENTIALS = 'AWS_CREDENTIALS_ID'
         DOCKER_HUB_CREDENTIALS = 'hub.docker.com'
+        // every make target and script reads it (scripts/lib/common.sh): inputs series/$SERIES, output out/$SERIES
+        SERIES = "${params.SERIES}"
     }
     stages {
         stage('Checkout') {
@@ -71,7 +76,7 @@ pipeline {
             when { expression { params.RELOCK } }
             steps {
                 sh 'make tools-pull phase-a REPRO=0 && make registry-up images-lock'
-                archiveArtifacts artifacts: 'images/*.lock.json', fingerprint: true
+                archiveArtifacts artifacts: "series/${params.SERIES}/images/*.lock.json", fingerprint: true
             }
         }
         stage('Build, test, scan, sign') {
@@ -104,8 +109,9 @@ pipeline {
     post {
         always {
             sh 'jenkins/scripts/install-keys.sh clean release || true'
-            sh 'ls out/report-*.tar.gz > /dev/null 2>&1 || make report || true'
-            archiveArtifacts artifacts: 'out/report-*.tar.gz, out/results/**', allowEmptyArchive: true
+            sh 'ls "out/$SERIES"/report-*.tar.gz > /dev/null 2>&1 || make report || true'
+            archiveArtifacts artifacts: "out/${params.SERIES}/report-*.tar.gz, out/${params.SERIES}/results/**",
+                allowEmptyArchive: true
         }
     }
 }

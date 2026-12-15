@@ -6,7 +6,7 @@
 #   release:     keys/valkey-wolfi.rsa.pub and keys/cosign.pub committed; images/<image>.lock.json
 #                committed for every image (skipped with RELOCK=1 or RELOCK=true, the job parameter); no
 #                uncommitted change in the build inputs
-# Env: VERSION_FILE (versions/valkey.yaml), RELOCK, MIN_GB, DOCKER.
+# Env: SERIES (9.1), VERSION_FILE (series/$SERIES/versions.yaml), RELOCK, MIN_GB, DOCKER.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$here/../.."
@@ -22,7 +22,7 @@ case $mode in
   incremental | mtr) min_gb=${MIN_GB:-150} ;;
   *) die "unknown job: $mode" ;;
 esac
-vf=${VERSION_FILE:-versions/valkey.yaml}
+vf=$VERSION_FILE
 fails=0
 check() { # <description> <command...>
   local d=$1
@@ -39,11 +39,11 @@ if [[ $mode == release ]]; then
   done
   if [[ ${RELOCK:-0} != 1 && ${RELOCK:-} != true ]]; then
     for i in $(images_list); do
-      check "images/$i.lock.json committed" git ls-files --error-unmatch "images/$i.lock.json"
+      check "$SERIES_DIR/images/$i.lock.json committed" git ls-files --error-unmatch "$SERIES_DIR/images/$i.lock.json"
     done
   fi
-  clean_inputs() { [[ -z $(git status --porcelain -- "${BUILD_INPUT_PATHS[@]}" images) ]]; }
-  check "no uncommitted change in ${BUILD_INPUT_PATHS[*]} images" clean_inputs
+  clean_inputs() { [[ -z $(git status --porcelain -- "${BUILD_INPUT_PATHS[@]}" "$SERIES_DIR/images") ]]; }
+  check "no uncommitted change in ${BUILD_INPUT_PATHS[*]} $SERIES_DIR/images" clean_inputs
 fi
 ((fails == 0)) || die "$fails preflight check(s) failed"
 log_info "preflight ($mode): all checks passed"

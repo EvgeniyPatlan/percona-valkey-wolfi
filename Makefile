@@ -1,15 +1,26 @@
 SHELL := bash
 .SHELLFLAGS := -euo pipefail -c
-VERSION_FILE ?= versions/valkey.yaml
+# Release series: series/$(SERIES)/ holds its inputs, out/$(SERIES)/ its build output (scripts/lib/common.sh).
+# make SERIES=9.2 all
+SERIES ?= 9.1
+SERIES_DIR ?= series/$(SERIES)
+OUT ?= out/$(SERIES)
+VERSION_FILE ?= $(SERIES_DIR)/versions.yaml
+# Only SERIES is exported: the scripts derive the rest from it (scripts/lib/common.sh), so a child that sets another
+# SERIES never inherits this series' paths. Command-line overrides (make VERSION_FILE=...) still reach the scripts.
+export SERIES
+ifeq ($(wildcard $(VERSION_FILE)),)
+$(error no version file $(VERSION_FILE): SERIES must be one of $(notdir $(wildcard series/*)))
+endif
 MIN_GB ?= 100
 ts = $(shell date -u +%Y%m%dT%H%M%SZ)
 BATS := out/tools/bats/bin/bats
 
-# logged: tee a recipe's output to out/logs/<target>-<ts>.log, keep exit status.
+# logged: tee a recipe's output to $(OUT)/logs/<target>-<ts>.log, keep exit status.
 # usage: $(call logged,<shell commands>)
 define logged
-mkdir -p out/logs; \
-LOG=out/logs/$@-$(ts).log; \
+mkdir -p $(OUT)/logs; \
+LOG=$(OUT)/logs/$@-$(ts).log; \
 { $(1); } 2>&1 | tee "$$LOG"; exit "$${PIPESTATUS[0]}"
 endef
 
@@ -48,7 +59,7 @@ test-unit: $(BATS)
 # SC2329: bats tests define stub functions that are invoked indirectly via `run`.
 # SC2030/SC2031: each @test runs in its own subshell, so exported test state is intentionally local.
 SC_BATS_EXCLUDE := SC2154,SC1090,SC1091,SC2034,SC2317,SC2329,SC2030,SC2031
-SH_FILES = $(shell find scripts tests packages jenkins -name '*.sh' -o -name '*.bash' | sort)
+SH_FILES = $(shell find scripts tests series jenkins -name '*.sh' -o -name '*.bash' | sort)
 BATS_FILES = $(shell find tests -name '*.bats' | sort)
 
 # shellcheck runs in its pinned container; bats files are checked as bash.

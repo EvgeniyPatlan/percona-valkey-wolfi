@@ -3,7 +3,7 @@
 # layout, version fields, entrypoint behaviour), then the server itself: standalone commands, RDB and AOF persistence
 # across a restart and across images, replication, a sentinel failover, a three-master cluster, TLS (also with an
 # OpenSSL 3 peer), ACL; and the distroless image. Where a check runs on both images, both must pass the same way;
-# the differences that are intended are in docs/deviations.md and asserted as such here.
+# the differences that are intended are in deviations.md and asserted as such here.
 #
 # Environment: VALKEY_IMAGE (default $REGISTRY/percona-valkey:<version>), VALKEY_DISTROLESS (default the same tag with
 # -distroless). Needs docker and openssl on the host; no network access beyond the pulls.
@@ -46,7 +46,7 @@ teardown() {
   [[ $output == *"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"* ]]
 }
 
-@test "deviation: no EXPOSE and no HEALTHCHECK (apko cannot set them; docs/deviations.md)" {
+@test "deviation: no EXPOSE and no HEALTHCHECK (apko cannot set them; deviations.md)" {
   [ "$(ps_docker image inspect -f '{{json .Config.ExposedPorts}}' "$OFFICIAL")" = '{"6379/tcp":{}}' ]
   [ "$(ps_docker image inspect -f '{{json .Config.Healthcheck.Test}}' "$OFFICIAL")" != null ]
   [ "$(ps_docker image inspect -f '{{json .Config.ExposedPorts}}' "$VALKEY_IMAGE")" = null ]
@@ -92,7 +92,7 @@ teardown() {
   grep -q "^valkey_version:$VERSION" "$BATS_TEST_TMPDIR/info"
 }
 
-@test "OpenSSL 4 and libsystemd linked (official: OpenSSL 3; docs/deviations.md)" {
+@test "OpenSSL 4 and libsystemd linked (official: OpenSSL 3; deviations.md)" {
   run vk_shell "$VALKEY_IMAGE" 'ldd /usr/bin/valkey-server'
   echo "$output"
   [[ $output == *libssl.so.4* ]]

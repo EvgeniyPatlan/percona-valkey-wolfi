@@ -15,8 +15,8 @@ cd "$here/.."
 (($#)) || die "usage: repro-images.sh <image>..."
 build=${APKO_BUILD:-$here/apko-build.sh}
 images_dir=${IMAGES_DIR:-images}
-results=${RESULTS_DIR:-out/results}
-repro=${REPRO_DIR:-out/repro-images}
+results=${RESULTS_DIR:-$OUT/results}
+repro=${REPRO_DIR:-$OUT/repro-images}
 registry=${REGISTRY:-localhost:5003}
 
 declare -A locksum=()
