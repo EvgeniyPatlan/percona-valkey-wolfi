@@ -1,0 +1,108 @@
+package:
+  name: percona-valkey-docker-scripts
+  version: "@@valkey_version@@"
+  epoch: 0
+  description: Entrypoint of the official percona/valkey image (valkey-packaging docker/docker-entrypoint.sh at a pinned commit)
+  copyright:
+    # derived from valkey-container's entrypoint (BSD-3-Clause); valkey-packaging itself has no LICENSE file
+    # (deviations.md, open licence question)
+    - license: BSD-3-Clause
+  dependencies:
+    runtime:
+      # docker-entrypoint.sh: sh, id, umask, find and chown (busybox), setpriv for the root to valkey drop
+      - busybox
+      - setpriv
+      - percona-valkey
+
+environment:
+  contents:
+    repositories:
+      - https://packages.wolfi.dev/os
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    packages:
+      - wolfi-base
+      - busybox
+      - patch
+      - git
+
+pipeline:
+  - name: Fetch valkey-packaging (pinned commit)
+    runs: |
+      set -eu
+      mkdir vp-src && cd vp-src
+      git init -q
+      git fetch -q --depth 1 https://github.com/percona/valkey-packaging @@valkey_packaging_commit@@
+      git checkout -q FETCH_HEAD
+      test "$(git rev-parse HEAD)" = "@@valkey_packaging_commit@@"
+
+  # docker/Dockerfile: COPY docker-entrypoint.sh /usr/local/bin/ (0755)
+  - name: Install
+    runs: |
+      set -eu
+      install -Dm0755 vp-src/docker/docker-entrypoint.sh "${{targets.destdir}}/usr/local/bin/docker-entrypoint.sh"
+
+subpackages:
+  # docker/Dockerfile.bundle: COPY bundle-docker-entrypoint.sh /usr/local/bin/ (0755). One change
+  # (bundle-entrypoint-one-module-dir.patch): the script scans /usr/lib64/valkey/modules and /usr/lib/valkey/modules,
+  # which are the same directory on Wolfi (lib64 is a symlink to lib), so it would pass every module twice and the
+  # server would refuse to start; it scans the rpm path once, and a config naming either path counts as loading the
+  # module (deviations.md).
+  - name: percona-valkey-docker-scripts-bundle
+    description: Entrypoint of the official percona/valkey-bundle image (docker/bundle-docker-entrypoint.sh)
+    dependencies:
+      runtime:
+        - busybox
+        - setpriv
+        - percona-valkey
+    pipeline:
+      - runs: |
+          set -eu
+          cd vp-src
+          patch -p1 < ../bundle-entrypoint-one-module-dir.patch
+          install -Dm0755 docker/bundle-docker-entrypoint.sh \
+            "${{targets.subpkgdir}}/usr/local/bin/bundle-docker-entrypoint.sh"
+    test:
+      environment:
+        contents:
+          repositories:
+            - https://packages.wolfi.dev/os
+          keyring:
+            - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+          packages:
+            - wolfi-base
+            - busybox
+      pipeline:
+        # started as root, as with `docker run --user 0`: the script drops to valkey with setpriv (the user is made
+        # here; the images define it) and re-runs itself; it chowns the current directory, hence /tmp/w
+        # The entrypoint drops from root to valkey, which cannot run inside melange's sandbox; tests/image/bundle.bats
+        # checks the module loading for real (each module once, none twice when a config file loads it).
+        - name: the bundle entrypoint parses and scans both module directories
+          runs: |
+            sh -n /usr/local/bin/bundle-docker-entrypoint.sh
+            grep -q -- '--loadmodule' /usr/local/bin/bundle-docker-entrypoint.sh
+            grep -q '/usr/lib/valkey/modules' /usr/local/bin/bundle-docker-entrypoint.sh
+
+test:
+  environment:
+    contents:
+      repositories:
+        - https://packages.wolfi.dev/os
+      keyring:
+        - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+      packages:
+        - wolfi-base
+        - busybox
+        - percona-valkey-docker-scripts
+  pipeline:
+    # The drop from root to valkey cannot run inside melange's sandbox (uid 998 cannot read the system libraries
+    # there); tests/image/valkey.bats runs the entrypoint for real (root and non-root starts, the VALKEY_* flags).
+    - name: the entrypoint parses and handles the VALKEY_* variables and the root drop
+      runs: |
+        sh -n /usr/local/bin/docker-entrypoint.sh
+        for w in VALKEY_PASSWORD requirepass VALKEY_MAXMEMORY maxmemory VALKEY_BIND setpriv; do
+          grep -q -- "$w" /usr/local/bin/docker-entrypoint.sh
+        done
+
+update:
+  enabled: false

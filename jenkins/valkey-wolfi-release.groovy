@@ -16,7 +16,7 @@ pipeline {
             description: 'Repository to build')
         string(name: 'GIT_BRANCH', defaultValue: 'main', description: 'Branch or tag to build')
         // one choice per series/<series>/ (tests/unit/jenkins.bats keeps them in step); the first is the default
-        choice(name: 'SERIES', choices: ['9.1'], description: 'Valkey series to build: series/<series>/')
+        choice(name: 'SERIES', choices: ['9.1', '9.2'], description: 'Valkey series to build: series/<series>/')
         choice(name: 'DOCKER_ORG', choices: ['perconalab', 'percona'], description: 'Docker Hub organisation to push to')
         booleanParam(name: 'PUBLISH', defaultValue: false,
             description: 'Push to Docker Hub after every gate passed (off: build, test, scan and sign only)')

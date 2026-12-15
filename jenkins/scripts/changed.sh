@@ -10,12 +10,12 @@ cd "$here/../.."
 
 # Suites per image (mk/tests.mk).
 declare -A TESTS=(
-  [percona-valkey]="test-valkey"
-  [percona-valkey-bundle]="test-bundle"
+  [percona-valkey]="test-valkey test-upgrade"
+  [percona-valkey-bundle]="test-bundle test-upgrade"
   [percona-valkey-distroless]="test-valkey"
 )
 # phase-b order
-ORDER=(test-valkey test-bundle)
+ORDER=(test-valkey test-bundle test-upgrade)
 
 case ${1:-} in
   images)

@@ -282,6 +282,27 @@ sentinel failover-timeout mymaster 10000"
   ps_wait 90 sh -c "${DOCKER:-docker} exec $p valkey-cli ${cli[*]} info replication | grep -q '^role:slave'"
 }
 
+@test "sentinel: the packaged sentinel-default.conf starts as the image user and saves its state as the official one" {
+  # Sentinel rewrites its config file on every state change (9.2: a temp file in /etc/valkey renamed over it, hence
+  # the 1770 directory and the valkey-owned file of the 9.2 spec); both images must behave the same
+  n=0
+  for img in "$OFFICIAL" "$VALKEY_IMAGE"; do
+    n=$((n + 1))
+    c=$(ps_run_d "sdef$n" "$img" -- valkey-sentinel /etc/valkey/sentinel-default.conf)
+    vk_wait "$c" -p 26379
+    {
+      vk_cli "$c" -p 26379 sentinel monitor m 127.0.0.1 6379 1
+      vk_cli "$c" -p 26379 sentinel flushconfig
+      ps_docker exec "$c" grep -c '^sentinel monitor m 127.0.0.1 6379 1' /etc/valkey/sentinel-default.conf || true
+    } > "$BATS_TEST_TMPDIR/sentinel$n" 2>&1
+    ps_docker restart "$c" > /dev/null
+    vk_wait "$c" -p 26379
+    vk_cli "$c" -p 26379 sentinel masters | grep -cx m >> "$BATS_TEST_TMPDIR/sentinel$n" || true
+    cat "$BATS_TEST_TMPDIR/sentinel$n"
+  done
+  diff "$BATS_TEST_TMPDIR/sentinel1" "$BATS_TEST_TMPDIR/sentinel2"
+}
+
 @test "cluster: three masters with a replica each, slot coverage, -c redirects, CLUSTER FAILOVER, resharding" {
   net=$(ps_network clu)
   cli=(-a "$VK_PW" --no-auth-warning)

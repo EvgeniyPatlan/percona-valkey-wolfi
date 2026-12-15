@@ -1,0 +1,135 @@
+package:
+  name: percona-valkey-ldap
+  version: "@@ldap_version@@"
+  epoch: 0
+  description: valkey-ldap @@ldap_version@@, LDAP authentication for Valkey (libvalkey_ldap.so)
+  copyright:
+    # valkey-ldap BSD-3-Clause; the crates compiled in are MIT/Apache-2.0 (Cargo.lock)
+    - license: BSD-3-Clause
+  resources:
+    cpu: 8
+    memory: 8Gi
+  dependencies:
+    runtime:
+      - percona-valkey
+      - valkey-modules-abi=@@valkey_modules_abi@@
+
+# Percona's percona-valkey-ldap rpm comes from the upstream repo's own packaging (packaging/valkey-ldap.spec.in, the
+# spec in percona-valkey-ldap-1.1.1-3.generic.src.rpm): rustup 1.87.0, a vendored crate set, `cargo build` with a
+# release-derived profile (opt-level 3, codegen-units 1). Here: the tag's Cargo.lock (--locked), Wolfi's rust-1.100,
+# the release profile with codegen-units 1.
+#
+# OpenSSL: native-tls links the system libssl through openssl-sys. The lock's openssl-sys 0.9.107 refuses OpenSSL 4
+# at build time, so ldap_cargo_bumps raises openssl-sys and openssl to the first releases that support 4.x (cargo
+# update --precise, nothing else in the lock may change) and the module links Wolfi's default OpenSSL 4.0, like the
+# server. Fallback if that fails: build this module alone against OpenSSL 3 - set ldap_openssl_dev to
+# "openssl-dev~3.6" and ldap_cargo_bumps to "" in versions.yaml (a per-component OpenSSL 3 pin, as in
+# percona-server-mongodb-wolfi); the module then loads libssl.so.3 next to the server's libssl.so.4 (symbol-versioned,
+# separate libraries) and the image carries both (deviations.md).
+environment:
+  contents:
+    repositories:
+      - https://packages.wolfi.dev/os
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    packages:
+      - wolfi-base
+      - build-base
+      - busybox
+      - bash
+      - git
+      - pkgconf
+      - rust-1.100
+      - clang-21
+      - @@ldap_openssl_dev@@
+
+pipeline:
+  - uses: git-checkout
+    with:
+      repository: https://github.com/valkey-io/valkey-ldap
+      tag: "@@ldap_tag@@"
+      expected-commit: "@@ldap_commit@@"
+      destination: ldap-src
+      depth: 1
+
+  # The bumps: each "<crate>@<version>" is applied in order with cargo update --precise; afterwards the lock may
+  # differ from the tag's only in those crates' versions and checksums.
+  - name: Crates (Cargo.lock of the tag, OpenSSL crate bumps)
+    runs: |
+      set -eu
+      export CARGO_HOME=/var/cache/melange/cargo
+      cd ldap-src
+      pkgs() { awk '/^name = /{n=$3} /^version = /{print n, $3}' Cargo.lock | tr -d '"' | sort; }
+      pkgs > ../lock-before.txt
+      bumped=""
+      for b in @@ldap_cargo_bumps@@; do
+        cargo update -p "${b%@*}" --precise "${b#*@}"
+        bumped="$bumped ${b%@*}"
+      done
+      pkgs > ../lock-after.txt
+      # diff exits 1 when the files differ (always, after a bump): only its output counts
+      changed=$({ diff ../lock-before.txt ../lock-after.txt || true; } | sed -n 's/^[<>] \([^ ]*\) .*/\1/p' | sort -u)
+      for c in $changed; do
+        case " $bumped " in *" $c "*) ;; *) echo "cargo update changed $c, which is not in ldap_cargo_bumps" >&2; exit 1 ;; esac
+      done
+      diff ../lock-before.txt ../lock-after.txt || true
+      cargo fetch --locked
+
+  - name: Build (cargo, release)
+    runs: |
+      set -eu
+      export SOURCE_DATE_EPOCH=@@ldap_source_date_epoch@@
+      export CARGO_HOME=/var/cache/melange/cargo
+      export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+      LIBCLANG_PATH=$(dirname "$(find /usr/lib -name 'libclang.so*' | sort | head -n1)")
+      export LIBCLANG_PATH
+      cd ldap-src
+      export RUSTFLAGS="--remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=$(pwd)=/build/valkey-ldap"
+      cargo --version
+      cargo build --release --frozen
+
+  - name: Install
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -Dm0755 ldap-src/target/release/libvalkey_ldap.so "$d/usr/lib/valkey/modules/libvalkey_ldap.so"
+      install -Dm0644 ldap-src/LICENSE "$d/usr/share/licenses/percona-valkey-ldap/LICENSE"
+
+  - uses: strip
+
+  - name: Build-path leak scan
+    runs: |
+      bash build-tools/check-build-path-leaks.sh "${{targets.destdir}}" "$(pwd)"
+
+test:
+  environment:
+    contents:
+      repositories:
+        - https://packages.wolfi.dev/os
+      keyring:
+        - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+      packages:
+        - wolfi-base
+        - busybox
+        - posix-libc-utils
+        - percona-valkey
+        - percona-valkey-tools
+        - percona-valkey-ldap
+  pipeline:
+    - name: the module links the OpenSSL it was built for, loads and exposes its settings
+      runs: |
+        ldd /usr/lib/valkey/modules/libvalkey_ldap.so | tee ldd.out
+        case "@@ldap_openssl_dev@@" in
+          openssl-4.0-dev) grep -q 'libssl.so.4' ldd.out ;;
+          *) grep -q 'libssl.so.3' ldd.out ;;
+        esac
+        valkey-server --port 6390 --daemonize yes --dir /tmp --logfile /tmp/vk.log \
+          --loadmodule /usr/lib/valkey/modules/libvalkey_ldap.so
+        for i in $(seq 1 30); do valkey-cli -p 6390 ping 2>/dev/null | grep -q PONG && break; sleep 1; done
+        cat /tmp/vk.log
+        valkey-cli -p 6390 module list | grep -q ldap
+        valkey-cli -p 6390 config get 'ldap.*' | grep -q 'ldap.servers'
+        valkey-cli -p 6390 shutdown nosave || true
+
+update:
+  enabled: false

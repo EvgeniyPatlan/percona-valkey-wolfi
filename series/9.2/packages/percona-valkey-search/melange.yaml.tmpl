@@ -1,0 +1,219 @@
+package:
+  name: percona-valkey-search
+  version: "@@search_version@@"
+  epoch: 0
+  description: valkey-search @@search_version@@, vector and full-text search for Valkey (libsearch.so, FT.* commands)
+  copyright:
+    # valkey-search BSD-3-Clause; statically linked: gRPC and Abseil Apache-2.0, Protobuf BSD-3-Clause, ICU
+    # Unicode-3.0, highwayhash, hnswlib and simsimd Apache-2.0, snowball BSD-3-Clause (THIRD_PARTY_NOTICES)
+    - license: BSD-3-Clause
+    - license: Apache-2.0
+    - license: Unicode-3.0
+  resources:
+    cpu: 16
+    memory: 32Gi
+  dependencies:
+    runtime:
+      # the spec: valkey-search 1.3 requires Valkey core 9.1.0 or newer
+      - percona-valkey>=9.1.0
+      - valkey-modules-abi=@@valkey_modules_abi@@
+
+# Mirrors search/rpm/percona-valkey-search.spec and get_search_sources() of valkey-packaging's builder at
+# valkey_packaging_commit: build.sh with the Unix Makefiles generator and -DBUILD_UNIT_TESTS=OFF, after Percona's source
+# tweaks (LTO off, also for the vendored snowball stemmer; the testing/ subdirectories removed). 1.3.0 replaced vmsdk's
+# global operator new/delete override with a module-owned allocator: libsearch.so defines malloc/free and operator
+# new/delete itself and links libstdc++ statically (-static-libstdc++), and upstream's post-build
+# ci/check_module_allocators.sh verifies it, so the 1.2 allocator patch is gone (as in Percona's builder). The compiler
+# therefore needs libstdc++.a (libstdc++-13-dev) and the check needs nm and readelf (binutils).
+#
+# Dependencies - decision: PINNED SOURCES, not --use-system-modules.
+#   submodules/CMakeLists.txt clones gRPC v1.70.1 (with its submodules: Abseil, Protobuf, re2, c-ares, zlib, ...),
+#   highwayhash and googletest (moving branches master/main) and google benchmark v1.8.3 at configure time, from the
+#   network, unpinned for two of them. Here every one of them is checked out at a pinned commit (versions.yaml
+#   search_*) into .build-release/.deps/<name> before build.sh runs; the checkout helper skips a module whose
+#   directory is already there, and builds it from that source exactly as upstream does. The result: the dependency
+#   versions upstream and Percona build with, no network inside CMake, a reproducible input set.
+#   --use-system-modules (-DWITH_SUBMODULES_SYSTEM=ON) was rejected: it needs a static libhighwayhash.a, which Wolfi
+#   does not package, and Wolfi's grpc-1.85 / protobuf 36.2 / abseil-cpp 20260817 are 15 gRPC releases newer than the
+#   v1.70.1 the module is written against (API drift; different code than Percona's binary).
+# ICU is built from the copy committed in third_party/icu (build.sh), as upstream.
+environment:
+  contents:
+    repositories:
+      - https://packages.wolfi.dev/os
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    packages:
+      - wolfi-base
+      - build-base
+      - gcc-13
+      # libstdc++.a of gcc-13: 1.3.0 links libstdc++ statically
+      - libstdc++-13-dev
+      # nm and readelf for ci/check_module_allocators.sh (also in build-base; listed because the check needs them)
+      - binutils
+      - busybox
+      - bash
+      - git
+      - cmake-3
+      - autoconf
+      - automake
+      - libtool
+      - pkgconf
+      - linux-headers
+      # ICU's configure looks for python3 (data build tooling); python-3.13 provides /usr/bin/python3
+      - python-3.13
+      # gRPC: -DgRPC_SSL_PROVIDER=package, against search_openssl_dev (versions.yaml: OpenSSL 3.6, gRPC v1.70.1
+      # does not compile against OpenSSL 4)
+      - @@search_openssl_dev@@
+      - systemd-dev
+
+pipeline:
+  - uses: git-checkout
+    with:
+      repository: https://github.com/valkey-io/valkey-search
+      tag: "@@search_tag@@"
+      expected-commit: "@@search_commit@@"
+      destination: search-src
+      depth: 1
+
+  # The configure-time dependencies, at their pinned commits (see the header). gRPC with its submodules, at the
+  # commits the gRPC tag pins (the same set `git clone --recurse-submodules` of the tag gives).
+  - uses: git-checkout
+    with:
+      repository: https://github.com/grpc/grpc
+      tag: "@@search_grpc_tag@@"
+      expected-commit: "@@search_grpc_commit@@"
+      destination: search-src/.build-release/.deps/grpc
+      depth: 1
+      recurse-submodules: true
+
+  - uses: git-checkout
+    with:
+      repository: https://github.com/google/benchmark
+      tag: "@@search_benchmark_tag@@"
+      expected-commit: "@@search_benchmark_commit@@"
+      destination: search-src/.build-release/.deps/benchmark
+      depth: 1
+
+  - name: Fetch highwayhash and googletest (pinned commits of the branches upstream clones)
+    runs: |
+      set -eu
+      deps=search-src/.build-release/.deps
+      # GIT_CONFIG_COUNT=0: not through the local mirrors (melange-build.sh's url.insteadOf rules). gRPC's submodule
+      # mirror of googletest holds only the commit gRPC pins, not this one; the commit is checked below either way.
+      fetch() { # <url> <commit> <dir>
+        export GIT_CONFIG_COUNT=0
+        mkdir -p "$3"
+        git -C "$3" init -q
+        git -C "$3" fetch -q --depth 1 "$1" "$2"
+        git -C "$3" checkout -q FETCH_HEAD
+        test "$(git -C "$3" rev-parse HEAD)" = "$2"
+      }
+      fetch https://github.com/google/highwayhash @@search_highwayhash_commit@@ "$deps/highwayhash"
+      fetch https://github.com/google/googletest @@search_googletest_commit@@ "$deps/googletest"
+      # checkout_submodule_branch() skips a module when its hint path exists: .deps/<m>/build-release for gRPC and
+      # googletest, the module directory for highwayhash and benchmark
+      mkdir -p "$deps/grpc/build-release" "$deps/googletest/build-release"
+
+  # get_search_sources() of valkey_builder.sh, the same edits
+  - name: Percona's source tweaks
+    runs: |
+      set -eu
+      cd search-src
+      sed -i 's/-ffat-lto-objects/-fno-lto/g; s/ -flto)/ -fno-lto)/g' cmake/Modules/valkey_search.cmake
+      sed -i 's/^\([[:space:]]*\)if(lto_supported)/\1if(FALSE) # IPO off: module links -fno-lto/' third_party/snowball/CMakeLists.txt
+      kill_tests='s/^\([[:space:]]*\)add_subdirectory(testing)/\1# add_subdirectory(testing) # disabled for packaging/'
+      sed -i "$kill_tests" CMakeLists.txt vmsdk/CMakeLists.txt
+      sed -i 's/-DBUILD_UNIT_TESTS=ON/-DBUILD_UNIT_TESTS=OFF/g' build.sh
+      # the module-owned allocator of 1.3.0: nothing to patch (Percona's builder checks the same file)
+      test ! -e vmsdk/src/memory_allocation_overrides.cc
+      test -f vmsdk/src/memory_allocation_c_api.cc
+      grep -q -- '-static-libstdc++' src/CMakeLists.txt
+      grep -q -- '-fno-lto' cmake/Modules/valkey_search.cmake
+      if grep -q '^[[:space:]]*add_subdirectory(testing)' CMakeLists.txt vmsdk/CMakeLists.txt; then exit 1; fi
+
+  # Long: ICU, gRPC with Abseil and Protobuf, then the module (-> .build-release/libsearch.so)
+  - name: Build (build.sh, release)
+    runs: |
+      set -eu
+      export SOURCE_DATE_EPOCH=@@search_source_date_epoch@@
+      cd search-src
+      # gcc-13, the toolset valkey_builder.sh prefers (gcc-toolset-13, then 14, 12); the Abseil that gRPC 1.70.1 bundles
+      # (lts_20240722) does not compile with Wolfi's default GCC even with the flag below (a function
+      # pointer compared in a constant expression, hash_policy_traits.h)
+      # Compiler wrappers: submodules/CMakeLists.txt replaces CFLAGS/CXXFLAGS for the gRPC, Abseil and highwayhash
+      # sub-builds, but they inherit CC/CXX, so the flags go into the compiler command itself:
+      # - -ffile-prefix-map: no build path in the binaries (the leak scan), __FILE__ and debug paths relative;
+      # - -fdelete-null-pointer-checks (C++): Wolfi's GCC enables -fno-delete-null-pointer-checks by default, under
+      #   which a function address is not known to be non-null at compile time, and Abseil lts_20240722 compares one
+      #   in a constant expression (hash_policy_traits.h:163, "... == 0 is not a constant expression"; checked on
+      #   absl/flags/reflection.cc: fails without, compiles with). GCC's own default, as on RHEL and Debian.
+      w=/home/build/cc-wrap
+      mkdir -p "$w"
+      printf '#!/bin/sh\nexec gcc-13 -ffile-prefix-map=/home/build=. "$@"\n' > "$w/gcc"
+      printf '#!/bin/sh\nexec g++-13 -ffile-prefix-map=/home/build=. -fdelete-null-pointer-checks "$@"\n' > "$w/g++"
+      chmod 0755 "$w/gcc" "$w/g++"
+      export CC="$w/gcc" CXX="$w/g++"
+      g++-13 --version | head -1
+      # the spec's early check: 1.3.0 links libstdc++ statically, so the compiler needs libstdc++.a
+      test -f "$(g++-13 -print-file-name=libstdc++.a)"
+      export CMAKE_GENERATOR="Unix Makefiles"
+      CMAKE_EXTRA_ARGS="-DBUILD_UNIT_TESTS=OFF" ./build.sh --jobs="$(nproc)"
+      test -s .build-release/libsearch.so
+      # the post-build check ran (a silent skip would hide an allocator problem): rerun it to see its verdict
+      bash ci/check_module_allocators.sh .build-release/libsearch.so .build-release | tail -n1 | grep -q 'OK'
+      # libstdc++ is linked in, not a dependency
+      if readelf -d .build-release/libsearch.so | grep -q 'libstdc++'; then exit 1; fi
+
+  - name: Install
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -Dm0755 search-src/.build-release/libsearch.so "$d/usr/lib/valkey/modules/libsearch.so"
+      lic="$d/usr/share/licenses/percona-valkey-search"
+      install -Dm0644 search-src/LICENSE "$lic/LICENSE"
+      install -Dm0644 search-src/THIRD_PARTY_NOTICES "$lic/THIRD_PARTY_NOTICES"
+
+  - uses: strip
+
+  - name: Build-path leak scan
+    runs: |
+      bash build-tools/check-build-path-leaks.sh "${{targets.destdir}}" "$(pwd)"
+
+test:
+  environment:
+    contents:
+      repositories:
+        - https://packages.wolfi.dev/os
+      keyring:
+        - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+      packages:
+        - wolfi-base
+        - busybox
+        - percona-valkey
+        - percona-valkey-tools
+        - percona-valkey-search
+  pipeline:
+    - name: the module loads and answers FT.CREATE / FT.SEARCH (vector and tag)
+      runs: |
+        valkey-server --port 6390 --daemonize yes --dir /tmp --logfile /tmp/vk.log \
+          --loadmodule /usr/lib/valkey/modules/libsearch.so
+        for i in $(seq 1 30); do valkey-cli -p 6390 ping 2>/dev/null | grep -q PONG && break; sleep 1; done
+        cat /tmp/vk.log
+        valkey-cli -p 6390 module list | tee modules.out
+        grep -q search modules.out
+        # the module reports the packaged version (major*65536 + minor*256 + patch)
+        v=@@search_version@@
+        want=$(( ${v%%.*} * 65536 + $(echo "$v" | cut -d. -f2) * 256 + ${v##*.} ))
+        valkey-cli -p 6390 module list | tr -d '\r' | awk '$0 == "name" {getline n} $0 == "ver" {getline v; if (n == "search") print v}' | grep -qx "$want"
+        valkey-cli -p 6390 FT.CREATE idx ON HASH PREFIX 1 doc: SCHEMA tag TAG \
+          vec VECTOR HNSW 6 TYPE FLOAT32 DIM 2 DISTANCE_METRIC L2 | grep -q OK
+        printf 'HSET doc:1 tag red vec "\\x00\\x00\\x80\\x3f\\x00\\x00\\x00\\x00"\n' | valkey-cli -p 6390
+        q='FT.SEARCH idx "@tag:{red}=>[KNN 1 @vec $q]" PARAMS 2 q "\x00\x00\x80\x3f\x00\x00\x00\x00" DIALECT 2'
+        for i in $(seq 1 30); do printf '%s\n' "$q" | valkey-cli -p 6390 | grep -q 'doc:1' && break; sleep 1; done
+        printf '%s\n' "$q" | valkey-cli -p 6390 | tee search.out
+        grep -q 'doc:1' search.out
+        valkey-cli -p 6390 shutdown nosave || true
+
+update:
+  enabled: false
