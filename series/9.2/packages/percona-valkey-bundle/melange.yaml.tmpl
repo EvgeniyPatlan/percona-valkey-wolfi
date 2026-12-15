@@ -1,0 +1,81 @@
+package:
+  name: percona-valkey-bundle
+  version: "@@bundle_version@@"
+  epoch: 0
+  description: Percona Valkey @@bundle_version@@ with every supported module (meta package; json, bloom, search, ldap, audit)
+  copyright:
+    - license: BSD-3-Clause
+  dependencies:
+    # bundle/rpm/percona-valkey-bundle.spec at valkey_packaging_commit: the server and the five modules, at least the
+    # versions of Percona's 9.2 set (upstream's 9.2 set, json kept at 1.0.3). Its weak dependency on percona-valkey-admin-server (an Electron/Node web UI,
+    # not part of the upstream bundle) is not carried over (deviations.md).
+    runtime:
+      - percona-valkey>=@@valkey_version@@
+      - percona-valkey-json>=@@json_version@@
+      - percona-valkey-bloom>=@@bloom_version@@
+      - percona-valkey-search>=@@search_version@@
+      - percona-valkey-ldap>=@@ldap_version@@
+      - percona-valkey-audit>=@@audit_version@@
+
+environment:
+  contents:
+    repositories:
+      - https://packages.wolfi.dev/os
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    packages:
+      - wolfi-base
+      - busybox
+      - git
+
+# The rpm's only files: %license LICENSE and %doc README.md of bundle/
+pipeline:
+  - name: Fetch valkey-packaging (pinned commit)
+    runs: |
+      set -eu
+      mkdir vp-src && cd vp-src
+      git init -q
+      git fetch -q --depth 1 https://github.com/percona/valkey-packaging @@valkey_packaging_commit@@
+      git checkout -q FETCH_HEAD
+      test "$(git rev-parse HEAD)" = "@@valkey_packaging_commit@@"
+
+  - name: Install
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -Dm0644 vp-src/bundle/LICENSE "$d/usr/share/licenses/percona-valkey-bundle/LICENSE"
+      install -Dm0644 vp-src/bundle/README.md "$d/usr/share/doc/percona-valkey-bundle/README.md"
+
+test:
+  environment:
+    contents:
+      repositories:
+        - https://packages.wolfi.dev/os
+      keyring:
+        - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+      packages:
+        - wolfi-base
+        - busybox
+        - percona-valkey-tools
+        - percona-valkey-bundle
+  pipeline:
+    - name: all five modules installed and loadable together
+      runs: |
+        ls -l /usr/lib/valkey/modules
+        args=""
+        for m in libjson.so libvalkey_bloom.so libsearch.so libvalkey_ldap.so libvalkeyaudit.so; do
+          test -x "/usr/lib/valkey/modules/$m"
+          args="$args --loadmodule /usr/lib/valkey/modules/$m"
+        done
+        # shellcheck disable=SC2086
+        valkey-server --port 6390 --daemonize yes --dir /tmp --logfile /tmp/vk.log $args
+        for i in $(seq 1 30); do valkey-cli -p 6390 ping 2>/dev/null | grep -q PONG && break; sleep 1; done
+        cat /tmp/vk.log
+        valkey-cli -p 6390 module list > modules
+        cat modules
+        for n in json bf search ldap; do grep -qx "$n" modules; done
+        grep -qi audit modules
+        valkey-cli -p 6390 shutdown nosave || true
+
+update:
+  enabled: false

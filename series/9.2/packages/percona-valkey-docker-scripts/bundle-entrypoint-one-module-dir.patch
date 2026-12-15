@@ -1,0 +1,23 @@
+--- a/docker/bundle-docker-entrypoint.sh
++++ b/docker/bundle-docker-entrypoint.sh
+@@ -10,7 +10,9 @@
+ 
+ # Valkey module directory: %{_libdir}/valkey/modules on RPM images is
+ # /usr/lib64/valkey/modules; also check /usr/lib/valkey/modules for safety.
+-MODULE_DIRS="/usr/lib64/valkey/modules /usr/lib/valkey/modules"
++# Wolfi: /usr/lib64 is a symlink to /usr/lib, so both names are one directory;
++# scan it once (under the RPM name), or every module would be loaded twice.
++MODULE_DIRS="/usr/lib64/valkey/modules"
+ MODULE_ARGS=""
+ 
+ # If a config file is passed, don't double-load modules it already lists.
+@@ -25,7 +27,8 @@
+ 	[ -d "$dir" ] || continue
+ 	for module in "$dir"/*.so; do
+ 		[ -f "$module" ] || continue
+-		if [ -n "$CONFIG" ] && grep -q "loadmodule[[:space:]]\{1,\}$module" "$CONFIG" 2>/dev/null; then
++		# a config may name the module under either directory name
++		if [ -n "$CONFIG" ] && grep -Eq "loadmodule[[:space:]]+/usr/lib(64)?/valkey/modules/${module##*/}" "$CONFIG" 2>/dev/null; then
+ 			continue
+ 		fi
+ 		MODULE_ARGS="$MODULE_ARGS --loadmodule $module"

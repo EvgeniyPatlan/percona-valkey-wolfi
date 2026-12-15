@@ -35,7 +35,10 @@ S
 @test "changed: tests are deduplicated and in phase-b order" {
   run "$ROOT/jenkins/scripts/changed.sh" tests percona-valkey-bundle percona-valkey-distroless percona-valkey percona-valkey-bundle
   [ "$status" -eq 0 ]
-  [ "$output" = $'test-valkey\ntest-bundle' ]
+  [ "$output" = $'test-valkey\ntest-bundle\ntest-upgrade' ]
+  # the distroless image has no upgrade suite of its own
+  run "$ROOT/jenkins/scripts/changed.sh" tests percona-valkey-distroless
+  [ "$output" = test-valkey ]
   run "$ROOT/jenkins/scripts/changed.sh" tests nope
   [ "$status" -ne 0 ]
 }

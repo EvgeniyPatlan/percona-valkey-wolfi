@@ -1,0 +1,419 @@
+package:
+  name: percona-valkey
+  version: "@@valkey_version@@"
+  epoch: 0
+  description: Percona Valkey @@valkey_version@@ server (the rpm's percona-valkey, valkey-server and the /etc/valkey layout)
+  copyright:
+    # valkey and libvalkey BSD-3-Clause, hdr_histogram, linenoise and lz4 BSD-2-Clause, lua MIT, fpconv BSL-1.0 (the
+    # spec); the statically linked zstd is BSD-3-Clause OR GPL-2.0-only, used under BSD-3-Clause
+    - license: BSD-3-Clause
+    - license: BSD-2-Clause
+    - license: MIT
+    - license: BSL-1.0
+  resources:
+    cpu: 8
+    memory: 8Gi
+  dependencies:
+    # the rpm: Provides valkey(modules_abi) = 1; the module packages depend on it
+    provides:
+      - valkey-modules-abi=@@valkey_modules_abi@@
+    # libssl/libcrypto (OpenSSL 4) and libsystemd come from the generated so: dependencies. The rpm's Requires
+    # logrotate is left out: nothing rotates logs in a container (deviations.md).
+
+# Mirrors rpm/percona-valkey.spec of valkey-packaging at valkey_packaging_commit: the upstream tag with
+# rpm/valkey-conf.patch, Percona's make flags (DEBUG="" V=1 BUILD_WITH_SYSTEMD=yes BUILD_TLS=yes BUILD_ZSTD=yes
+# PREFIX=/usr; the spec's USE_SYSTEM_JEMALLOC=yes has no effect upstream, so the bundled jemalloc 5.3.0 is linked, as in
+# Percona's binary), the jemalloc page size the spec sets for x86_64, the module ABI check, the check that zstd really
+# was compiled in, and the file layout: /usr/bin, /etc/valkey (1770 root:valkey: Sentinel replaces its config by a
+# rename in that directory), /etc/valkey/{default.conf,includes/valkey.defaults.conf} (0640 root:valkey),
+# /etc/valkey/sentinel-default.conf (0640 valkey:valkey, self-contained), /var/lib/valkey{,/default} and
+# /var/log/valkey{,/default} (0750 valkey), the modules directory, systemd units, sysusers/tmpfiles/sysctl/logrotate.
+# Wolfi has no lib64: the modules directory is /usr/lib/valkey/modules (/usr/lib64 is a symlink to lib in
+# wolfi-baselayout, so the rpm path resolves too). The rpm's split is kept as subpackages: -sentinel, -tools,
+# -devel, -compat-redis and -compat-redis-devel.
+# zstd: the spec's non-EL path, the distribution's static libzstd found through pkg-config (Wolfi's zstd-static and
+# zstd-dev); EL has none, so Percona's EL build bundles zstd 1.5.7 instead (deviations.md).
+environment:
+  contents:
+    repositories:
+      - https://packages.wolfi.dev/os
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    packages:
+      - wolfi-base
+      - build-base
+      - busybox
+      - patch
+      # getconf: the test helper reads the page size with it
+      - posix-libc-utils
+      - bash
+      - git
+      - pkgconf
+      - linux-headers
+      - @@valkey_openssl_dev@@
+      - systemd-dev
+      # BUILD_ZSTD=yes: libzstd.pc (zstd-dev) and libzstd.a (zstd-static)
+      - zstd-dev
+      - @@valkey_zstd_static@@
+      # the upstream test suite (tests/test_helper.tcl); Wolfi's tcl 9.1 installs tclsh9.1 only
+      - tcl
+      - procps
+
+pipeline:
+  - uses: git-checkout
+    with:
+      repository: https://github.com/valkey-io/valkey
+      tag: "@@valkey_tag@@"
+      expected-commit: "@@valkey_commit@@"
+      destination: valkey-src
+      depth: 1
+
+  # valkey-packaging has no release tags; fetch the pinned commit by hash and verify it
+  - name: Fetch valkey-packaging (pinned commit)
+    runs: |
+      set -eu
+      mkdir vp-src && cd vp-src
+      git init -q
+      git fetch -q --depth 1 https://github.com/percona/valkey-packaging @@valkey_packaging_commit@@
+      git checkout -q FETCH_HEAD
+      test "$(git rev-parse HEAD)" = "@@valkey_packaging_commit@@"
+
+  # The spec's %prep: the conf patch, the licence files of the bundled code, the jemalloc page size (4 KiB on x86_64),
+  # and the check that the module API version is still the one the packages declare.
+  # Percona builds from a source tarball: without .git, mkreleasehdr.sh records sha=00000000:1 as in the official
+  # binary (removed after the patch and the sed, which would otherwise count as a dirty tree).
+  - name: Prepare (rpm %prep)
+    runs: |
+      set -eu
+      cd valkey-src
+      patch -p1 < ../vp-src/rpm/valkey-conf.patch
+      sed -e 's/--with-lg-quantum/--with-lg-page=12 --with-lg-quantum/' -i deps/Makefile
+      grep -q -- '--with-lg-page=12' deps/Makefile
+      api=$(sed -n -e 's/#define VALKEYMODULE_APIVER_[0-9][0-9]* //p' src/valkeymodule.h)
+      if [ "$api" != "@@valkey_modules_abi@@" ]; then
+        echo "upstream module API version is now $api, expected @@valkey_modules_abi@@ (valkey_modules_abi)" >&2
+        exit 1
+      fi
+      rm -rf .git
+
+  # Reproducibility: mkreleasehdr.sh takes the build id from SOURCE_DATE_EPOCH instead of `uname -n`-`date +%s`.
+  - name: Build (make)
+    runs: |
+      set -eu
+      export SOURCE_DATE_EPOCH=@@source_date_epoch@@
+      cd valkey-src
+      grep -Eq "define OPENSSL_VERSION_MAJOR +4$" /usr/include/openssl/opensslv.h
+      make -j"$(nproc)" DEBUG="" V=1 BUILD_WITH_SYSTEMD=yes USE_SYSTEMD=yes BUILD_TLS=yes BUILD_ZSTD=yes PREFIX=/usr all
+      # the spec's check: a tree without zstd support ignores BUILD_ZSTD silently; FINAL_CFLAGS in src/.make-settings
+      # carries -DHAVE_ZSTD when it is compiled in
+      grep -q -- '-DHAVE_ZSTD' src/.make-settings
+
+  # The spec's %check runs the whole suite with --tls and ignores the result (`|| true`). Here a subset runs and
+  # gates the build. runtest only knows tclsh 8.5/8.6/9.0, so the helper is started with Wolfi's tclsh9.1 directly.
+  # Without --tls: the suite's TLS mode needs the Tcl tls package, which Wolfi does not ship; TLS is tested below
+  # (test:) and in tests/image/valkey.bats.
+  - name: Upstream test subset
+    runs: |
+      set -eu
+      cd valkey-src
+      tclsh9.1 tests/test_helper.tcl --clients 4 --timeout 600 \
+        --single unit/info-command --single unit/auth --single unit/acl --single unit/type/string \
+        --single unit/type/hash --single unit/expire --single unit/scripting --single unit/functions \
+        --single integration/rdb --single integration/aof-multi-part --single integration/replication-2
+      rm -rf tests/tmp/*
+
+  - name: Install (rpm %install)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      cd valkey-src
+      make install DEBUG="" V=1 BUILD_WITH_SYSTEMD=yes USE_SYSTEMD=yes BUILD_TLS=yes BUILD_ZSTD=yes PREFIX=/usr \
+        INSTALL_BIN="$d/usr/bin" INSTALL_LIB="$d/usr/lib"
+      rm -rf "$d/usr/share/valkey"
+      chmod 0755 "$d"/usr/bin/valkey-*
+      # data, log and config directories, the (empty) modules directory
+      install -d -m0750 "$d/var/lib/valkey" "$d/var/lib/valkey/default" "$d/var/log/valkey" "$d/var/log/valkey/default"
+      chown @@valkey_uid@@:@@valkey_gid@@ "$d/var/lib/valkey" "$d/var/lib/valkey/default" \
+        "$d/var/log/valkey" "$d/var/log/valkey/default"
+      install -d -m0755 "$d/etc/valkey/includes" "$d/usr/lib/valkey/modules"
+      # 1770 root:valkey (the spec's %dir %attr): Sentinel saves its state by writing a temp file next to its config
+      # and renaming it over the config; the sticky bit keeps root's files there safe from the valkey group
+      chown 0:@@valkey_gid@@ "$d/etc/valkey"
+      chmod 1770 "$d/etc/valkey"
+      # configuration: the patched upstream files as includes, the default instance on top (root:valkey)
+      install -Dm0640 valkey.conf "$d/etc/valkey/includes/valkey.defaults.conf"
+      install -Dm0640 valkey.default.conf "$d/etc/valkey/default.conf"
+      chown 0:@@valkey_gid@@ "$d/etc/valkey/includes/valkey.defaults.conf" "$d/etc/valkey/default.conf"
+      # system integration files of the rpm (Wolfi paths: /usr/lib/{systemd/system,tmpfiles.d,sysusers.d})
+      vp=../vp-src/rpm
+      install -Dm0644 "$vp/valkey.sysctl" "$d/etc/sysctl.d/00-valkey.conf"
+      install -Dm0644 "$vp/valkey.logrotate" "$d/etc/logrotate.d/valkey"
+      install -Dm0644 "$vp/valkey.target" "$d/usr/lib/systemd/system/valkey.target"
+      install -Dm0644 "$vp/valkey@.service" "$d/usr/lib/systemd/system/valkey@.service"
+      install -Dm0644 "$vp/valkey.tmpfiles.d" "$d/usr/lib/tmpfiles.d/valkey.conf"
+      install -Dm0644 "$vp/valkey-user.conf" "$d/usr/lib/sysusers.d/valkey.conf"
+      # headers (moved to -devel / -compat-redis-devel below)
+      install -Dm0644 src/valkeymodule.h "$d/usr/include/valkeymodule.h"
+      install -Dm0644 src/redismodule.h "$d/usr/include/redismodule.h"
+      # %license of the rpm
+      lic="$d/usr/share/licenses/percona-valkey"
+      install -Dm0644 COPYING "$lic/COPYING"
+      install -Dm0644 deps/lua/COPYRIGHT "$lic/COPYRIGHT-lua"
+      install -Dm0644 deps/libvalkey/COPYING "$lic/COPYING-libvalkey-BSD-3-Clause"
+      install -Dm0644 deps/hdr_histogram/LICENSE.txt "$lic/LICENSE-hdrhistogram"
+      install -Dm0644 deps/hdr_histogram/COPYING.txt "$lic/COPYING-hdrhistogram"
+      install -Dm0644 deps/fpconv/LICENSE.txt "$lic/LICENSE-fpconv"
+      install -Dm0644 deps/lz4/LICENSE "$lic/LICENSE-lz4"
+
+  - uses: strip
+
+  # Owners as in the rpm (root:valkey for the configuration, valkey:valkey for data and logs), asserted on the tree
+  # that becomes the apk; `melange test` does not apply owners.
+  - name: Check ownership
+    runs: |
+      d="${{targets.destdir}}"
+      test "$(stat -c '%a %u:%g' "$d/etc/valkey")" = "1770 0:@@valkey_gid@@"
+      for f in etc/valkey/default.conf etc/valkey/includes/valkey.defaults.conf; do
+        test "$(stat -c '%u:%g' "$d/$f")" = "0:@@valkey_gid@@"
+      done
+      for f in var/lib/valkey var/lib/valkey/default var/log/valkey var/log/valkey/default; do
+        test "$(stat -c '%u:%g' "$d/$f")" = "@@valkey_uid@@:@@valkey_gid@@"
+      done
+
+  - name: Build-path leak scan
+    runs: |
+      bash build-tools/check-build-path-leaks.sh "${{targets.destdir}}" "$(pwd)"
+
+subpackages:
+  # the Debian split (percona-valkey-sentinel): the sentinel name, its configuration and units
+  - name: percona-valkey-sentinel
+    description: Valkey Sentinel (valkey-sentinel, /etc/valkey/sentinel-default.conf, the sentinel units)
+    # sentinel-default.conf is the patched upstream sentinel.conf itself, owned by valkey (the spec since 9.2): Sentinel
+    # rewrites its whole config when it saves state, and an include would end up defining its primaries twice.
+    # includes/sentinel.defaults.conf is still shipped, for configs of older packages that include it.
+    dependencies:
+      runtime:
+        - percona-valkey
+    pipeline:
+      - runs: |
+          set -eu
+          s="${{targets.subpkgdir}}" d="${{targets.destdir}}"
+          mkdir -p "$s/usr/bin"
+          mv "$d/usr/bin/valkey-sentinel" "$s/usr/bin/"
+          install -Dm0640 valkey-src/sentinel.conf "$s/etc/valkey/includes/sentinel.defaults.conf"
+          install -Dm0640 valkey-src/sentinel.conf "$s/etc/valkey/sentinel-default.conf"
+          chown 0:@@valkey_gid@@ "$s/etc/valkey/includes/sentinel.defaults.conf"
+          chown @@valkey_uid@@:@@valkey_gid@@ "$s/etc/valkey/sentinel-default.conf"
+          # owners are asserted here, on the apk tree: `melange test` does not apply them
+          test "$(stat -c '%a %u:%g' "$s/etc/valkey/sentinel-default.conf")" = "640 @@valkey_uid@@:@@valkey_gid@@"
+          install -Dm0644 vp-src/rpm/valkey-sentinel.target "$s/usr/lib/systemd/system/valkey-sentinel.target"
+          install -Dm0644 vp-src/rpm/valkey-sentinel@.service "$s/usr/lib/systemd/system/valkey-sentinel@.service"
+    test:
+      environment:
+        contents:
+          repositories:
+            - https://packages.wolfi.dev/os
+          keyring:
+            - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+          packages:
+            - wolfi-base
+            - busybox
+      pipeline:
+        - runs: |
+            valkey-sentinel --version > out 2>&1
+            cat out
+            grep 'v=@@valkey_version@@' out > /dev/null
+            # mode and owner are asserted in the build step: `melange test` installs without the owners (the apk has
+            # 0640 valkey:valkey)
+            test -f /etc/valkey/sentinel-default.conf
+            # self-contained: the patched sentinel.conf, no include
+            if grep -q '^include ' /etc/valkey/sentinel-default.conf; then exit 1; fi
+            grep -q '^port 26379' /etc/valkey/sentinel-default.conf
+            grep -q '^pidfile /run/valkey/sentinel-default.pid' /etc/valkey/sentinel-default.conf
+            grep -q '^logfile /var/log/valkey/sentinel-default.log' /etc/valkey/sentinel-default.conf
+
+  # the Debian split (percona-valkey-tools); the rpm ships these in the main package
+  - name: percona-valkey-tools
+    description: valkey-cli, valkey-benchmark, valkey-check-aof and valkey-check-rdb
+    dependencies:
+      runtime:
+        # valkey-check-aof and valkey-check-rdb are symlinks to valkey-server
+        - percona-valkey
+    pipeline:
+      - runs: |
+          set -eu
+          s="${{targets.subpkgdir}}" d="${{targets.destdir}}"
+          mkdir -p "$s/usr/bin"
+          for b in valkey-cli valkey-benchmark valkey-check-aof valkey-check-rdb; do mv "$d/usr/bin/$b" "$s/usr/bin/"; done
+    test:
+      environment:
+        contents:
+          repositories:
+            - https://packages.wolfi.dev/os
+          keyring:
+            - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+          packages:
+            - wolfi-base
+            - busybox
+      pipeline:
+        - runs: |
+            valkey-cli --version > out 2>&1
+            cat out
+            grep '^valkey-cli @@valkey_version@@' out > /dev/null
+            valkey-benchmark --version > out 2>&1
+            cat out
+            grep '@@valkey_version@@' out > /dev/null
+            valkey-check-aof --version > out 2>&1
+            cat out
+            grep 'v=@@valkey_version@@' out > /dev/null
+            valkey-check-rdb --version > out 2>&1 || true
+            cat out
+            # valkey-check-rdb has no --version: it takes the argument as a file name; it must start and say so
+            grep 'Checking RDB file --version' out > /dev/null
+
+  - name: percona-valkey-devel
+    description: valkeymodule.h, the header for building Valkey modules
+    pipeline:
+      - runs: |
+          set -eu
+          mkdir -p "${{targets.subpkgdir}}/usr/include"
+          mv "${{targets.destdir}}/usr/include/valkeymodule.h" "${{targets.subpkgdir}}/usr/include/"
+    test:
+      environment:
+        contents:
+          repositories:
+            - https://packages.wolfi.dev/os
+          keyring:
+            - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+          packages:
+            - wolfi-base
+            - busybox
+      pipeline:
+        - runs: |
+            grep -q '#define VALKEYMODULE_APIVER_@@valkey_modules_abi@@ @@valkey_modules_abi@@' /usr/include/valkeymodule.h
+
+  # redis-* names (the symlinks `make install` creates) and units, the migration script. Wolfi merges /usr/sbin into
+  # /usr/bin, so the spec's /usr/sbin/redis-* copies of the links are not made.
+  - name: percona-valkey-compat-redis
+    description: Compatibility symlinks (redis-*), redis units and the Redis to Valkey migration script
+    dependencies:
+      runtime:
+        - percona-valkey
+        - percona-valkey-sentinel
+        - percona-valkey-tools
+    pipeline:
+      - runs: |
+          set -eu
+          s="${{targets.subpkgdir}}" d="${{targets.destdir}}"
+          mkdir -p "$s/usr/bin" "$s/usr/lib/systemd/system"
+          mv "$d"/usr/bin/redis-* "$s/usr/bin/"
+          install -Dm0755 vp-src/rpm/migrate_redis_to_valkey.bash "$s/usr/libexec/migrate_redis_to_valkey.bash"
+          ln -s valkey.target "$s/usr/lib/systemd/system/redis.target"
+          ln -s valkey@.service "$s/usr/lib/systemd/system/redis@.service"
+          ln -s valkey-sentinel.target "$s/usr/lib/systemd/system/redis-sentinel.target"
+          ln -s valkey-sentinel@.service "$s/usr/lib/systemd/system/redis-sentinel@.service"
+    test:
+      environment:
+        contents:
+          repositories:
+            - https://packages.wolfi.dev/os
+          keyring:
+            - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+          packages:
+            - wolfi-base
+            - busybox
+      pipeline:
+        - runs: |
+            redis-server --version > out 2>&1
+            cat out
+            grep 'v=@@valkey_version@@' out > /dev/null
+            redis-cli --version > out 2>&1
+            cat out
+            grep '@@valkey_version@@' out > /dev/null
+            test "$(readlink /usr/bin/redis-server)" = valkey-server
+
+  - name: percona-valkey-compat-redis-devel
+    description: redismodule.h, the legacy Redis module API header
+    pipeline:
+      - runs: |
+          set -eu
+          mkdir -p "${{targets.subpkgdir}}/usr/include"
+          mv "${{targets.destdir}}/usr/include/redismodule.h" "${{targets.subpkgdir}}/usr/include/"
+
+test:
+  environment:
+    contents:
+      repositories:
+        - https://packages.wolfi.dev/os
+      keyring:
+        - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+      packages:
+        - wolfi-base
+        - busybox
+        - openssl-4.0
+        # the openssl command (test certificates); openssl-4.0 alone is the library
+        - openssl
+        - posix-libc-utils
+        - percona-valkey
+        - percona-valkey-tools
+  pipeline:
+    - name: version string as Percona's binary (bundled jemalloc 5.3.0, no git sha), OpenSSL 4, libsystemd, static zstd
+      runs: |
+        valkey-server --version > out
+        cat out
+        # as Percona's percona/valkey binary: "sha=00000000:1" (no git metadata in the build tree)
+        grep -q 'v=@@valkey_version@@ sha=00000000:1 malloc=jemalloc-5.3.0 bits=64' out
+        ldd /usr/bin/valkey-server > ldd.out
+        cat ldd.out
+        grep -q 'libssl.so.4' ldd.out
+        grep -q 'libsystemd.so.0' ldd.out
+        if grep -q 'libjemalloc' ldd.out; then echo 'system jemalloc linked' >&2; exit 1; fi
+        # zstd is linked statically (upstream requires it: its custom allocator API is static-linking-only)
+        if grep -q 'libzstd' ldd.out; then echo 'libzstd linked dynamically' >&2; exit 1; fi
+    - name: file layout and modes of the rpm
+      runs: |
+        # modes only: `melange test` installs without applying owners (they are checked on the apk tree in the
+        # "Check ownership" build step)
+        test "$(stat -c '%a' /etc/valkey)" = 1770
+        test "$(stat -c '%a' /etc/valkey/default.conf)" = 640
+        test "$(stat -c '%a' /etc/valkey/includes/valkey.defaults.conf)" = 640
+        for p in /var/lib/valkey /var/lib/valkey/default /var/log/valkey /var/log/valkey/default; do
+          test "$(stat -c '%a' "$p")" = 750
+        done
+        test -d /usr/lib/valkey/modules
+        grep -q '^supervised systemd' /etc/valkey/includes/valkey.defaults.conf
+        grep -q '^dir /var/lib/valkey/default/' /etc/valkey/default.conf
+        test -f /usr/lib/systemd/system/valkey@.service
+        test -f /usr/share/licenses/percona-valkey/COPYING
+        test -f /usr/share/licenses/percona-valkey/LICENSE-lz4
+    - name: serves, persists (RDB and AOF) and speaks TLS
+      runs: |
+        set -x
+        mkdir -p /tmp/vk && cd /tmp/vk
+        trap 'rc=$?; [ "$rc" = 0 ] || { echo "== logs"; cat /tmp/vk/log /tmp/vk/tls.log 2>/dev/null; ls -la /tmp/vk; }' EXIT
+        valkey-server --port 6390 --dir /tmp/vk --daemonize yes --logfile /tmp/vk/log --appendonly yes
+        for i in $(seq 1 30); do valkey-cli -p 6390 ping 2>/dev/null | grep -q PONG && break; sleep 1; done
+        valkey-cli -p 6390 set k v | grep -q OK
+        test "$(valkey-cli -p 6390 get k)" = v
+        test "$(valkey-cli -p 6390 eval 'return redis.call("get", KEYS[1])' 1 k)" = v
+        valkey-cli -p 6390 save | grep -q OK
+        # 9.2: streaming RDB compression; zstd needs the build's zstd support (refused otherwise), lz4 is vendored
+        for algo in zstd lz4; do
+          valkey-cli -p 6390 config set rdbcompression "$algo" | grep -q OK
+          valkey-cli -p 6390 config set dbfilename "$algo.rdb" | grep -q OK
+          valkey-cli -p 6390 save | grep -q OK
+          valkey-check-rdb "/tmp/vk/$algo.rdb" | grep -q 'RDB looks OK'
+        done
+        valkey-cli -p 6390 config set dbfilename dump.rdb | grep -q OK
+        valkey-cli -p 6390 shutdown nosave || true
+        valkey-check-rdb /tmp/vk/dump.rdb | grep -q 'RDB looks OK'
+        valkey-check-aof /tmp/vk/appendonlydir/appendonly.aof.manifest | grep -qi 'valid'
+        openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/vk/key.pem -out /tmp/vk/cert.pem -days 1 -subj /CN=localhost
+        valkey-server --port 0 --tls-port 6391 --tls-cert-file /tmp/vk/cert.pem --tls-key-file /tmp/vk/key.pem \
+          --tls-ca-cert-file /tmp/vk/cert.pem --tls-auth-clients no --dir /tmp/vk --daemonize yes --logfile /tmp/vk/tls.log
+        for i in $(seq 1 30); do valkey-cli --tls --cacert /tmp/vk/cert.pem -p 6391 ping 2>/dev/null | grep -q PONG && break; sleep 1; done
+        valkey-cli --tls --cacert /tmp/vk/cert.pem -p 6391 ping | grep -q PONG
+        valkey-cli --tls --cacert /tmp/vk/cert.pem -p 6391 shutdown nosave || true
+
+update:
+  enabled: false

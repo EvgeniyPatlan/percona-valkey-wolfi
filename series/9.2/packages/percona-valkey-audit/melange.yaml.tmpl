@@ -1,0 +1,119 @@
+package:
+  name: percona-valkey-audit
+  version: "@@audit_version@@"
+  epoch: 0
+  description: valkey-audit @@audit_version@@, audit logging for Valkey (libvalkeyaudit.so)
+  copyright:
+    - license: BSD-3-Clause
+  resources:
+    cpu: 4
+    memory: 4Gi
+  dependencies:
+    runtime:
+      - percona-valkey
+      - valkey-modules-abi=@@valkey_modules_abi@@
+
+# Mirrors audit/rpm/percona-valkey-audit.spec of valkey-packaging at valkey_packaging_commit: percona/valkey-audit at
+# the commit Percona's builder pins (no release tag upstream), the two patches of audit/debian/patches (C11 instead of
+# C17; the version reported as 1.0.0, not 1.0.0-rc1), a CMake release build with AUDIT_C_FLAGS_RELEASE="-O2 -DNDEBUG"
+# (upstream's default is -O3 -march=native), against the server's valkeymodule.h, without the test suite; the settings
+# reference in /etc/valkey/valkey.conf.d/valkey-audit.conf. CMake: cmake-3, as the other modules.
+environment:
+  contents:
+    repositories:
+      - https://packages.wolfi.dev/os
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    packages:
+      - wolfi-base
+      - build-base
+      - busybox
+      - patch
+      - bash
+      - git
+      - cmake-3
+      - percona-valkey-devel
+
+pipeline:
+  # no tag to check out: fetch the pinned commit by hash and verify it (as the packaging repository below)
+  - name: Fetch valkey-audit and valkey-packaging (pinned commits)
+    runs: |
+      set -eu
+      fetch() { # <url> <commit> <dir>
+        mkdir "$3" && cd "$3"
+        git init -q
+        git fetch -q --depth 1 "$1" "$2"
+        git checkout -q FETCH_HEAD
+        test "$(git rev-parse HEAD)" = "$2"
+        cd ..
+      }
+      fetch https://github.com/percona/valkey-audit @@audit_commit@@ audit-src
+      fetch https://github.com/percona/valkey-packaging @@valkey_packaging_commit@@ vp-src
+
+  # CMakeLists.txt has CRLF line endings; the patch keeps them (patch -p1, as quilt/%autosetup -p1)
+  - name: Patches (audit/debian/patches)
+    runs: |
+      set -eu
+      cd audit-src
+      while read -r p; do
+        case $p in '' | '#'*) continue ;; esac
+        patch -p1 < "../vp-src/audit/debian/patches/$p"
+      done < ../vp-src/audit/debian/patches/series
+      grep -q 'VALKEYAUDIT_VERSION_RC    0' src/version.h
+
+  - name: Build (cmake, release)
+    runs: |
+      set -eu
+      export SOURCE_DATE_EPOCH=@@audit_source_date_epoch@@
+      cd audit-src
+      # no build path in the binaries (the leak scan): __FILE__ and debug paths relative to the source tree
+      export CFLAGS="${CFLAGS:-} -ffile-prefix-map=/home/build=." CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=/home/build=."
+      cmake -S . -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DAUDIT_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
+        -DVALKEY_INCLUDE_DIR=/usr/include \
+        -DVALKEY_AUDIT_TESTS=OFF
+      cmake --build build -j"$(nproc)"
+
+  - name: Install
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -Dm0755 audit-src/build/libvalkeyaudit.so "$d/usr/lib/valkey/modules/libvalkeyaudit.so"
+      install -Dm0644 vp-src/audit/valkey-audit.conf "$d/etc/valkey/valkey.conf.d/valkey-audit.conf"
+      install -Dm0644 audit-src/LICENSE "$d/usr/share/licenses/percona-valkey-audit/LICENSE"
+
+  - uses: strip
+
+  - name: Build-path leak scan
+    runs: |
+      bash build-tools/check-build-path-leaks.sh "${{targets.destdir}}" "$(pwd)"
+
+test:
+  environment:
+    contents:
+      repositories:
+        - https://packages.wolfi.dev/os
+      keyring:
+        - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+      packages:
+        - wolfi-base
+        - busybox
+        - percona-valkey
+        - percona-valkey-tools
+        - percona-valkey-audit
+  pipeline:
+    - name: the module loads and exposes its audit.* settings
+      runs: |
+        valkey-server --port 6390 --daemonize yes --dir /tmp --logfile /tmp/vk.log \
+          --loadmodule /usr/lib/valkey/modules/libvalkeyaudit.so
+        for i in $(seq 1 30); do valkey-cli -p 6390 ping 2>/dev/null | grep -q PONG && break; sleep 1; done
+        cat /tmp/vk.log
+        valkey-cli -p 6390 module list | tee modules
+        grep -qi audit modules
+        valkey-cli -p 6390 config get 'audit.*' | tee audit.cfg
+        grep -q 'audit\.' audit.cfg
+        valkey-cli -p 6390 shutdown nosave || true
+
+update:
+  enabled: false

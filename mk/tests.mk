@@ -28,3 +28,15 @@ BUNDLE_IMAGE ?= $(REGISTRY)/percona-valkey-bundle:$(call pin,bundle_version)
 test-bundle: $(BATS)
 	$(call logged, BUNDLE_IMAGE=$(BUNDLE_IMAGE) VERSION_FILE=$(VERSION_FILE) DOCKER="$(DOCKER)" \
 	  $(RUN_BATS) tests/image/bundle.bats)
+
+# Upgrade from the previous series (tests/image/upgrade.bats): only for a series whose version file names one
+# (upgrade_from_series), and the previous series' images must be in the registry (build that series first). RDB and AOF
+# of our and the official previous-series images, a rolling upgrade through replication, the bundle's module data.
+# Docker only, ~3 min.
+UPGRADE_FROM = $(shell source scripts/lib/common.sh; vars_get $(VERSION_FILE) upgrade_from_series 2>/dev/null)
+.PHONY: test-upgrade
+test-upgrade: $(BATS)
+	$(call logged, if [ -z "$(UPGRADE_FROM)" ]; then \
+	    echo "test-upgrade: series $(SERIES) has no upgrade_from_series - nothing to test"; exit 0; fi; \
+	  VERSION_FILE=$(VERSION_FILE) FROM_VERSION_FILE=series/$(UPGRADE_FROM)/versions.yaml REGISTRY=$(REGISTRY) \
+	  DOCKER="$(DOCKER)" $(RUN_BATS) tests/image/upgrade.bats)

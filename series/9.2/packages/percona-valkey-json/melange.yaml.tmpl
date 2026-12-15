@@ -1,0 +1,120 @@
+package:
+  name: percona-valkey-json
+  version: "@@json_version@@"
+  epoch: 0
+  description: valkey-json @@json_version@@, the native JSON data type module (libjson.so, JSON.* commands)
+  copyright:
+    # valkey-json BSD-3-Clause; the header-only RapidJSON compiled in is MIT
+    - license: BSD-3-Clause
+    - license: MIT
+  resources:
+    cpu: 8
+    memory: 8Gi
+  dependencies:
+    runtime:
+      # the rpm: Requires percona-valkey and valkey(modules_abi) = 1
+      - percona-valkey
+      - valkey-modules-abi=@@valkey_modules_abi@@
+
+# Mirrors json/rpm/percona-valkey-json.spec of valkey-packaging at valkey_packaging_commit: an offline release build
+# against the server's own valkeymodule.h (percona-valkey-devel, VALKEY_MODULE_H_PATH) and the RapidJSON commit
+# valkey-json pins (FETCHCONTENT_SOURCE_DIR_RAPIDJSON; the builder vendors the same commit), without the unit and
+# integration tests; -Werror=format-security is not in Wolfi's default flags, so the spec's strip of it is not needed.
+# CMake: Wolfi's cmake-3 (3.31), the CMake generation Percona builds with (EL9 3.26). CMake 4 refuses RapidJSON's
+# cmake_minimum_required(2.8); with cmake 4 the build would need -DCMAKE_POLICY_VERSION_MINIMUM=3.5.
+environment:
+  contents:
+    repositories:
+      - https://packages.wolfi.dev/os
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    packages:
+      - wolfi-base
+      - build-base
+      - busybox
+      - bash
+      - git
+      - cmake-3
+      - percona-valkey-devel
+
+pipeline:
+  - uses: git-checkout
+    with:
+      repository: https://github.com/valkey-io/valkey-json
+      tag: "@@json_tag@@"
+      expected-commit: "@@json_commit@@"
+      destination: json-src
+      depth: 1
+
+  # RapidJSON has no release since 1.1.0 (2016); valkey-json pins a master commit, fetched by hash and verified
+  - name: Fetch RapidJSON (pinned commit)
+    runs: |
+      set -eu
+      mkdir -p json-src/deps/rapidjson && cd json-src/deps/rapidjson
+      git init -q
+      git fetch -q --depth 1 https://github.com/Tencent/rapidjson @@rapidjson_commit@@
+      git checkout -q FETCH_HEAD
+      test "$(git rev-parse HEAD)" = "@@rapidjson_commit@@"
+      rm -rf .git
+
+  - name: Build (cmake, offline release)
+    runs: |
+      set -eu
+      export SOURCE_DATE_EPOCH=@@json_source_date_epoch@@
+      cd json-src
+      # no build path in the binaries (the leak scan): __FILE__ and debug paths relative to the source tree
+      export CFLAGS="${CFLAGS:-} -ffile-prefix-map=/home/build=." CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=/home/build=."
+      cmake --version | head -1
+      cmake -S . -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_RELEASE=ON \
+        -DENABLE_UNIT_TESTS=OFF \
+        -DENABLE_INTEGRATION_TESTS=OFF \
+        -DVALKEY_MODULE_H_PATH=/usr/include/valkeymodule.h \
+        -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+        -DFETCHCONTENT_SOURCE_DIR_RAPIDJSON="$(pwd)/deps/rapidjson"
+      cmake --build build -j"$(nproc)"
+
+  # Valkey refuses to load a module without the execute bit (the spec installs it 0755)
+  - name: Install
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -Dm0755 json-src/build/src/libjson.so "$d/usr/lib/valkey/modules/libjson.so"
+      install -Dm0644 json-src/LICENSE "$d/usr/share/licenses/percona-valkey-json/LICENSE"
+      install -Dm0644 json-src/deps/rapidjson/license.txt "$d/usr/share/licenses/percona-valkey-json/LICENSE.rapidjson"
+
+  - uses: strip
+
+  - name: Build-path leak scan
+    runs: |
+      bash build-tools/check-build-path-leaks.sh "${{targets.destdir}}" "$(pwd)"
+
+test:
+  environment:
+    contents:
+      repositories:
+        - https://packages.wolfi.dev/os
+      keyring:
+        - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+      packages:
+        - wolfi-base
+        - busybox
+        - percona-valkey
+        - percona-valkey-tools
+        - percona-valkey-json
+  pipeline:
+    - name: the module loads and answers JSON.SET / JSON.GET
+      runs: |
+        test "$(stat -c '%a' /usr/lib/valkey/modules/libjson.so)" = 755
+        valkey-server --port 6390 --daemonize yes --dir /tmp --logfile /tmp/vk.log \
+          --loadmodule /usr/lib/valkey/modules/libjson.so
+        for i in $(seq 1 30); do valkey-cli -p 6390 ping 2>/dev/null | grep -q PONG && break; sleep 1; done
+        cat /tmp/vk.log
+        valkey-cli -p 6390 module list | grep -q json
+        valkey-cli -p 6390 JSON.SET doc '$' '{"a":[1,2,{"b":"c"}]}' | grep -q OK
+        test "$(valkey-cli -p 6390 JSON.GET doc '$.a[2].b')" = '["c"]'
+        valkey-cli -p 6390 shutdown nosave || true
+
+update:
+  enabled: false

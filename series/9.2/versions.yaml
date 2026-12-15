@@ -1,0 +1,131 @@
+# Percona Valkey 9.2 on Wolfi - product versions and pins.
+# Flat "key: value" file (scripts/lib/common.sh vars_get). Researched 2026-12-15 (9.2.2); every commit checked with
+# `gh api repos/<repo>/commits/<ref>`, every image digest with `docker buildx imagetools inspect` (manifest only).
+
+# Default SOURCE_DATE_EPOCH of the package builds (scripts/melange-build.sh): committer time of valkey_commit,
+# 2026-12-09T01:29:48Z. Packages with their own upstream release use their own *_source_date_epoch below.
+source_date_epoch: "1796779788"
+
+# --- Valkey server (github.com/valkey-io/valkey) ---
+valkey_tag: "9.2.2"
+valkey_version: "9.2.2"
+# the image tag series (percona/valkey:9.2)
+valkey_series: "9.2"
+# commit of the tag (a lightweight tag)
+valkey_commit: "c949477343c6fcdd984530d905f8b73f35951da8"
+# the rpm release of Percona's 9.2.2 build (percona-valkey-9.2.2-1, rpm/percona-valkey.spec)
+valkey_release: "1"
+# module ABI the server provides (rpm: Provides valkey(modules_abi) = 1); the recipe checks valkeymodule.h for it
+valkey_modules_abi: "1"
+# OpenSSL headers of the server: Wolfi's default, OpenSSL 4.0 (Valkey 9.1 and later build with it)
+valkey_openssl_dev: "openssl-4.0-dev"
+# Zstandard for BUILD_ZSTD=yes (new in 9.2: streaming compression), linked statically as upstream requires (>= 1.4.7).
+# Percona's spec takes the distribution's static libzstd everywhere but on EL, which has none (there it bundles zstd
+# 1.5.7); Wolfi ships it, so the spec's non-EL path is taken (deviations.md).
+valkey_zstd_static: "zstd-static"
+# uid/gid of the valkey user in the official UBI image (rpm %pre useradd -r on UBI 9: 998:998). The hardened DHI
+# image uses 999:998; that variant is not built here.
+valkey_uid: "998"
+valkey_gid: "998"
+
+# --- Percona's packaging (github.com/percona/valkey-packaging, branch 9.2) ---
+# rpm/percona-valkey.spec, rpm/valkey-conf.patch and the unit/sysusers/tmpfiles files, the module specs, the audit
+# patches, docker/docker-entrypoint.sh, docker/bundle-docker-entrypoint.sh. No release tags: pinned by commit.
+# head of branch 9.2 (PR #24, "chore: bump Valkey to 9.2.2 and valkey-search to 1.3.0"); there is no 9.2.2 branch.
+# Against 9.1.5: BUILD_ZSTD, the vendored lz4 declared, /etc/valkey 1770 root:valkey with a self-contained
+# valkey-owned sentinel-default.conf, valkey-search 1.3.0 (static libstdc++); docker/ entrypoints unchanged.
+valkey_packaging_commit: "e87b63d52192f3aa637037512131fbbeb3b62052"
+# committer time of valkey_packaging_commit: 2026-12-09T17:00:58Z
+valkey_packaging_source_date_epoch: "1796835658"
+# the bundle meta-package (bundle/rpm/percona-valkey-bundle.spec: Version 9.2.2, Release 1). json stays 1.0.3 on
+# Percona's 9.2 line (upstream's 9.2 set has 1.1.0, not packaged by Percona yet)
+bundle_version: "9.2.2"
+bundle_release: "1"
+
+# --- valkey-json (github.com/valkey-io/valkey-json) ---
+json_tag: "1.0.3"
+json_version: "1.0.3"
+json_commit: "c839dcccc3570d24f2764c7025ca4cb8698e4ab6"
+# committer time of json_commit: 2026-09-27T00:54:53Z
+json_source_date_epoch: "1790470493"
+# RapidJSON: the commit valkey-json's CMakeLists.txt FetchContent pins and valkey_builder.sh vendors (RAPIDJSON_COMMIT)
+rapidjson_commit: "ebd87cb468fb4cb060b37e579718c4a4125416c1"
+
+# --- valkey-bloom (github.com/valkey-io/valkey-bloom) ---
+bloom_tag: "1.0.1"
+bloom_version: "1.0.1"
+bloom_commit: "43b4e704bc8d6bd5f65529c8bd7e8488f2d54080"
+# committer time of bloom_commit: 2026-02-24T04:10:32Z
+bloom_source_date_epoch: "1771906232"
+# the tag has no Cargo.lock; packages/percona-valkey-bloom/Cargo.lock is the one in Percona's source tarball
+# (percona-valkey-bloom-1.0.1-3.generic.src.rpm, `cargo vendor` output of valkey_builder.sh --get_bloom_sources)
+bloom_cargo_lock_sha256: "52677330fc67cccfe6ddcd1039d2f28068ad8ff75689f183cb6636f8d680aca8"
+
+# --- valkey-ldap (github.com/valkey-io/valkey-ldap) ---
+# Percona's percona-valkey-ldap rpm is built from the upstream repo's own packaging/ (valkey-ldap.spec.in: the SRPM
+# percona-valkey-ldap-1.1.1-3 carries it), not from valkey-packaging
+ldap_tag: "1.1.1"
+ldap_version: "1.1.1"
+# peeled commit of the annotated tag
+ldap_commit: "46c80e1c5834faf44c7589a993b083e0cad08ef9"
+# committer time of ldap_commit: 2026-06-29T14:58:43Z
+ldap_source_date_epoch: "1782745123"
+# The tag's Cargo.lock has openssl-sys 0.9.107, which aborts on OpenSSL 4 ("only compatible with ... 3"); 0.9.114
+# is the first release that knows 4.x, and openssl 0.10.78 the matching safe wrapper. The recipe raises exactly these
+# two (cargo update --precise) and fails if anything else in the lock changes.
+ldap_openssl_dev: "openssl-4.0-dev"
+ldap_cargo_bumps: "openssl-sys@0.9.114 openssl@0.10.78"
+
+# --- valkey-audit (github.com/percona/valkey-audit): no release tag upstream (v1.0.0-rc1/rc2 only); Percona's
+# builder pins this commit (DEFAULT_AUDIT_BRANCH) and applies audit/debian/patches (C11, 1.0.0 GA version) ---
+audit_version: "1.0.0"
+# the rpm release with portable CPU flags (the bundle requires >= 1.0.0-4)
+audit_release: "4"
+audit_commit: "b5ebc556e5af076fe067bf53771dea236db1d2fb"
+# committer time of audit_commit: 2026-07-15T07:10:03Z
+audit_source_date_epoch: "1784099403"
+
+# --- valkey-search (github.com/valkey-io/valkey-search) ---
+search_tag: "1.3.0"
+search_version: "1.3.0"
+search_commit: "e2f980371afd0b3cb68aab5beefcf714f8c744f4"
+# committer time of search_commit: 2026-11-18T22:45:41Z
+search_source_date_epoch: "1795041941"
+# The dependencies submodules/CMakeLists.txt clones at configure time (git clone --branch, network), pinned here and
+# placed in .build-release/.deps before build.sh runs (same versions as upstream and Percona's build).
+# gRPC: the tag upstream pins (v1.70.1, with its own submodules: abseil-cpp, protobuf, re2, c-ares, zlib, ...)
+search_grpc_tag: "v1.70.1"
+search_grpc_commit: "5e099002c1600c580ebe1e6741f8ff8b182ffea4"
+# highwayhash and googletest: upstream clones the moving branches master/main; pinned to their heads at search_commit's
+# date (highwayhash master has not moved since 2024-04-18; googletest main 2026-11-17T03:17:14Z). googletest only
+# provides gtest_prod.h to the module (unit tests are not built).
+search_highwayhash_commit: "f8381f3331d9c56a9792f9b4a35f61c41108c39e"
+search_googletest_commit: "a46a6012a133c7c0929fdae55b321c2fe65f3c5f"
+# google benchmark: build.sh exports SAN_BUILD=no, which makes submodules/CMakeLists.txt build it too (v1.8.3, peeled)
+search_benchmark_tag: "v1.8.3"
+search_benchmark_commit: "344117638c8ff7e239044fd0fa7085839fc03021"
+# gRPC is built with -DgRPC_SSL_PROVIDER=package: these are its OpenSSL headers. OpenSSL 3.6: gRPC 1.70.1 does not
+# compile against OpenSSL 4 (grpc_tls_crl_provider.cc:59, X509_CRL_get_issuer() now returns const X509_NAME *); the
+# module then loads libssl.so.3 next to the server's libssl.so.4 (deviations.md). valkey-search 1.3.0 still pins
+# gRPC v1.70.1.
+search_openssl_dev: "openssl-dev~3.6"
+
+# --- Official images (the drop-in targets of the image tests, deviations.md) ---
+# percona/valkey:9.2.2 (GA, UBI 9 minimal); amd64 manifest sha256:5dcf752c7547...a215
+official_valkey_image: "docker.io/percona/valkey@sha256:29feadc6febd5244df872a19df0c0ae7b1af209b3184f9667c363960748dc87c"
+official_valkey_version: "9.2.2"
+# percona/valkey-bundle:9.2.2 (json 1.0.3, bloom 1.0.1, search rpm 1.3.0-1, ldap 1.1.1, audit 1.0.0); amd64
+# sha256:99f4f9fcd89e...a6a5. Its libsearch.so reports version 1.2.1 (MODULE LIST ver 66049) although the rpm is
+# 1.3.0-1; this build reports 1.3.0 (66304), so the module versions are not compared (deviations.md).
+official_bundle_image: "docker.io/percona/valkey-bundle@sha256:855796ec12255d4847fad2c1f36bab88e5d7c745c09f0239e657ebe1cd5a5b05"
+# the official bundle's modules (MODULE LIST names, sorted; lua is Valkey 9's scripting engine, listed as a module)
+official_bundle_modules: "audit bf json ldap lua search"
+# perconalab/valkey:9.2.2 (the testing build of the same server version): version fields must match exactly
+lab_valkey_image: "docker.io/perconalab/valkey@sha256:5ca3120a2a7541e5d51d59a01181acafb136ffdcdb36188b9130bc9299ec57f1"
+# valkey/valkey:9.2.2 (upstream, Debian): an OpenSSL 3 peer for the TLS interoperability test
+upstream_valkey_image: "docker.io/valkey/valkey@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91"
+
+# --- Upgrade from the previous series (tests/image/upgrade.bats) ---
+# data written by the 9.1 images (ours: built from series/9.1, and the official GA one) must open in this series'
+# images. Downgrade is not tested: valkey-search 1.2 cannot read an RDB with 1.3 index features.
+upgrade_from_series: "9.1"
