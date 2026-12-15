@@ -1,38 +1,40 @@
 # Percona Valkey 9.1 on Wolfi - product versions and pins.
-# Flat "key: value" file (scripts/lib/common.sh vars_get). Researched 2026-11-18; every commit checked with
+# Flat "key: value" file (scripts/lib/common.sh vars_get). Researched 2026-12-15 (9.1.5); every commit checked with
 # `gh api repos/<repo>/commits/<ref>`, every image digest with `docker buildx imagetools inspect` (manifest only).
 
 # Default SOURCE_DATE_EPOCH of the package builds (scripts/melange-build.sh): committer time of valkey_commit,
-# 2026-10-26T22:01:40Z. Packages with their own upstream release use their own *_source_date_epoch below.
-source_date_epoch: "1793052100"
+# 2026-12-09T04:25:19Z. Packages with their own upstream release use their own *_source_date_epoch below.
+source_date_epoch: "1796790319"
 
 # --- Valkey server (github.com/valkey-io/valkey) ---
-valkey_tag: "9.1.3"
-valkey_version: "9.1.3"
+valkey_tag: "9.1.5"
+valkey_version: "9.1.5"
 # the image tag series (percona/valkey:9.1)
 valkey_series: "9.1"
-# peeled commit of the tag (a lightweight tag; Wolfi's valkey-9.1 recipe pins the same commit)
-valkey_commit: "29173b67508b2de4c0f0ed551f3b47cf19fc3ca8"
-# the rpm release of Percona's 9.1.3 build (percona-valkey-9.1.3-1, rpm/percona-valkey.spec)
+# commit of the tag (a lightweight tag)
+valkey_commit: "0c5bff54799b795a4c8c960a93a54febaa907ed2"
+# the rpm release of Percona's 9.1.5 build (percona-valkey-9.1.5-1, rpm/percona-valkey.spec)
 valkey_release: "1"
 # module ABI the server provides (rpm: Provides valkey(modules_abi) = 1); the recipe checks valkeymodule.h for it
 valkey_modules_abi: "1"
-# OpenSSL headers of the server: Wolfi's default, OpenSSL 4.0 (Valkey 9.1.3 builds with it, as Wolfi's own package)
+# OpenSSL headers of the server: Wolfi's default, OpenSSL 4.0 (Valkey 9.1 builds with it, as Wolfi's own package)
 valkey_openssl_dev: "openssl-4.0-dev"
 # uid/gid of the valkey user in the official UBI image (rpm %pre useradd -r on UBI 9: 998:998). The hardened DHI
 # image uses 999:998; that variant is not built here.
 valkey_uid: "998"
 valkey_gid: "998"
 
-# --- Percona's packaging (github.com/percona/valkey-packaging, branch 9.1.3) ---
+# --- Percona's packaging (github.com/percona/valkey-packaging, branch 9.1.5) ---
 # rpm/percona-valkey.spec, rpm/valkey-conf.patch and the unit/sysusers/tmpfiles files, the module specs, the audit
 # patches, docker/docker-entrypoint.sh, docker/bundle-docker-entrypoint.sh. No release tags: pinned by commit.
-valkey_packaging_commit: "6b4be0edcd19581bcc5044fe17c5231e4169e1d1"
-# committer time of valkey_packaging_commit: 2026-11-10T15:35:15Z
-valkey_packaging_source_date_epoch: "1794324915"
-# the bundle meta-package (bundle/rpm/percona-valkey-bundle.spec: Version 9.1.3, Release 2)
-bundle_version: "9.1.3"
-bundle_release: "2"
+# head of branch 9.1.5 (PR #23, "chore: bump Valkey to 9.1.5"). From the 9.1.3 pin only the server and bundle specs
+# changed (Version, Release, changelog); the module specs, patches and docker/ entrypoints are the same.
+valkey_packaging_commit: "38f9b7853c8a2c320875ab0825529fc45cc28c59"
+# committer time of valkey_packaging_commit: 2026-12-09T09:50:59Z
+valkey_packaging_source_date_epoch: "1796809859"
+# the bundle meta-package (bundle/rpm/percona-valkey-bundle.spec: Version 9.1.5, Release 1)
+bundle_version: "9.1.5"
+bundle_release: "1"
 
 # --- valkey-json (github.com/valkey-io/valkey-json) ---
 json_tag: "1.0.3"
@@ -102,12 +104,15 @@ search_benchmark_commit: "344117638c8ff7e239044fd0fa7085839fc03021"
 search_openssl_dev: "openssl-dev~3.6"
 
 # --- Official images (the drop-in targets of the image tests, deviations.md) ---
-# percona/valkey:9.1.2 (newest GA tag, UBI 9 minimal); amd64 manifest sha256:65edf0c466d0...3433
-official_valkey_image: "docker.io/percona/valkey@sha256:aee98a49b83055ddbda28122001b4dd49c2d14b330e6d1a9ac9ade85338db9cc"
-official_valkey_version: "9.1.2"
-# percona/valkey-bundle:9.1.2 (json 1.0.2, bloom 1.0.1, search 1.2.0, ldap 1.1.1; no audit); amd64 sha256:5be18e4dc92b...6458
-official_bundle_image: "docker.io/percona/valkey-bundle@sha256:35080f4a7b08afa414b6cf538cc94e922a64ce910b9d4a964fb4256ee0b353fe"
-# perconalab/valkey:9.1.3 (the testing build of the same server version): version fields must match exactly
-lab_valkey_image: "docker.io/perconalab/valkey@sha256:1bc515feb11e76243be892f41da92f715c1f63c40840c2876fb1b988b72fef57"
-# valkey/valkey:9.1.3 (upstream, Debian): an OpenSSL 3 peer for the TLS interoperability test
-upstream_valkey_image: "docker.io/valkey/valkey@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7"
+# percona/valkey:9.1.5 (GA, UBI 9 minimal); amd64 manifest sha256:b951a4f8759a...9b7b
+official_valkey_image: "docker.io/percona/valkey@sha256:b507544b8c0f5d1ad52e666b97f847f98ceaa3d61d735d6fe8e8d5f507b71b08"
+official_valkey_version: "9.1.5"
+# percona/valkey-bundle:9.1.5 (json 1.0.3, bloom 1.0.1, search 1.2.1, ldap 1.1.1, audit 1.0.0); amd64
+# sha256:c5d9e312c4a2...b05c
+official_bundle_image: "docker.io/percona/valkey-bundle@sha256:308f6bab2927bf49dc2bebf5d18372c6eff9bcdb1c0b163599694689b519245d"
+# the official bundle's modules (MODULE LIST names, sorted; lua is Valkey 9's scripting engine, listed as a module)
+official_bundle_modules: "audit bf json ldap lua search"
+# perconalab/valkey:9.1.5 (the testing build of the same server version): version fields must match exactly
+lab_valkey_image: "docker.io/perconalab/valkey@sha256:0952136687205b42d7a40860fe1bb8c82a56350cd5cdc40672327a3958e4c7a8"
+# valkey/valkey:9.1.5 (upstream, Debian): an OpenSSL 3 peer for the TLS interoperability test
+upstream_valkey_image: "docker.io/valkey/valkey@sha256:92ba8a0e8a8830667bf251bf1784f154bbe9ac3087d80d2c65463ac079f4397e"

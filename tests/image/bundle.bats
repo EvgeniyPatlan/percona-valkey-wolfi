@@ -38,7 +38,8 @@ modules() {
   diff "$BATS_TEST_TMPDIR/official" "$BATS_TEST_TMPDIR/wolfi"
 }
 
-@test "MODULE LIST: the official bundle's modules, plus audit (added on the 9.1.3 packaging branch)" {
+@test "MODULE LIST: the official bundle's modules (official_bundle_modules), each loaded once" {
+  want=$(pin official_bundle_modules)
   n=0
   for img in "$OFFICIAL" "$BUNDLE_IMAGE"; do
     n=$((n + 1))
@@ -47,12 +48,10 @@ modules() {
     modules "$c" | awk '{print $1}' > "$BATS_TEST_TMPDIR/mods$n"
     modules "$c"
   done
-  # official 9.1.2: bf, json, ldap, search, and lua (Valkey 9's scripting engine, listed as a module)
-  [ "$(paste -sd' ' "$BATS_TEST_TMPDIR/mods1")" = "bf json ldap lua search" ]
-  grep -v -i audit "$BATS_TEST_TMPDIR/mods2" | diff "$BATS_TEST_TMPDIR/mods1" -
-  grep -qi audit "$BATS_TEST_TMPDIR/mods2"
-  # one copy of each (the five modules and lua): /usr/lib64 is /usr/lib on Wolfi, the entrypoint scans it once
-  [ "$(wc -l < "$BATS_TEST_TMPDIR/mods2")" = 6 ]
+  [ "$(paste -sd' ' "$BATS_TEST_TMPDIR/mods1")" = "$want" ]
+  diff "$BATS_TEST_TMPDIR/mods1" "$BATS_TEST_TMPDIR/mods2"
+  # one copy of each: /usr/lib64 is /usr/lib on Wolfi, the entrypoint scans it once
+  [ "$(wc -l < "$BATS_TEST_TMPDIR/mods2")" = "$(wc -w <<< "$want")" ]
 }
 
 @test "modules answer: JSON.SET/GET, BF.ADD/EXISTS, FT.CREATE + FT.SEARCH (vector and tag)" {

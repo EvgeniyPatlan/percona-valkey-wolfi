@@ -68,7 +68,7 @@ teardown() {
   grep -q "uid=$UID_(valkey) gid=$GID_(valkey)" "$BATS_TEST_TMPDIR/wolfi"
 }
 
-@test "valkey-server --version: the fields of Percona's 9.1.3 build (bundled jemalloc 5.3.0, sha 00000000:1)" {
+@test "valkey-server --version: the fields of Percona's build (bundled jemalloc 5.3.0, sha 00000000:1)" {
   lab=$(vk_version_fields "$LAB")
   wolfi=$(vk_version_fields "$VALKEY_IMAGE")
   echo "lab:   $lab"
@@ -78,7 +78,7 @@ teardown() {
   [ "$(vk_version_fields "$OFFICIAL" | cut -d' ' -f3-)" = "malloc=jemalloc-5.3.0 bits=64" ]
 }
 
-@test "INFO server as Percona's 9.1.3 build (gcc_version, ids, paths and times excluded)" {
+@test "INFO server as Percona's build (gcc_version, ids, paths and times excluded)" {
   fields='redis_version|valkey_version|server_name|redis_git_sha1|redis_git_dirty|redis_mode|server_mode|arch_bits|multiplexing_api|atomicvar_api|monotonic_clock|tcp_port|executable|config_file'
   n=0
   for img in "$LAB" "$VALKEY_IMAGE"; do
@@ -210,7 +210,7 @@ redis.register_function("vkecho", function(keys, args) return args[1] end)'
   [ "$status" -eq 0 ]
 }
 
-@test "persistence across images: official 9.1.2 data opens in the Wolfi image and back (the upgrade path)" {
+@test "persistence across images: official data opens in the Wolfi image and back (the migration path)" {
   vol=$(ps_volume cross)
   c=$(ps_run_d off "$OFFICIAL" -v "$vol:/data")
   vk_wait "$c"

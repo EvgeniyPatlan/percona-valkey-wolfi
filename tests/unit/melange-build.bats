@@ -286,8 +286,11 @@ mkgit() {
   grep -q -- '--git-commit abc123 ' "$TMP/calls"
 }
 
-# stub docker whose `melange build` writes $TMP/repo/x86_64/foo-9.1.3-r0.apk with the given depends
+# stub docker whose `melange build` writes $TMP/repo/x86_64/foo-<valkey_version>-r0.apk (the recipe's version) with
+# the given depends
 stub_build_apk() {
+  local ver
+  ver=$(grep "^valkey_version:" "$ROOT/series/9.1/versions.yaml" | tr -dc 0-9.)
   cat > "$TMP/docker" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$TMP/calls"
@@ -295,14 +298,12 @@ case " \$* " in
   *" build "*)
     d=\$(mktemp -d); mkdir -p "$TMP/repo/x86_64"
     { echo 'pkgname = foo'; for x in $*; do echo "depend = \$x"; done; } > "\$d/.PKGINFO"
-    tar -C "\$d" -czf "$TMP/repo/x86_64/foo-9.1.3-r0.apk" .PKGINFO ;;
+    tar -C "\$d" -czf "$TMP/repo/x86_64/foo-$ver-r0.apk" .PKGINFO ;;
 esac
 STUB
 }
 
 @test "no-cmd-deps: a listed package with a cmd: dependency fails the build before melange test" {
-  ver=$(grep "^valkey_version:" "$ROOT/series/9.1/versions.yaml" | tr -dc 0-9.)
-  [ "$ver" = 9.1.3 ] || skip "fixture assumes valkey_version 9.1.3"
   printf 'foo\n' > "$TMP/pkgs/foo/no-cmd-deps"
   stub_build_apk so:libc.so.6 cmd:sh
   run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
