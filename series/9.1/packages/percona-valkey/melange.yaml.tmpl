@@ -17,7 +17,7 @@ package:
     provides:
       - valkey-modules-abi=@@valkey_modules_abi@@
     # libssl/libcrypto (OpenSSL 4) and libsystemd come from the generated so: dependencies. The rpm's Requires
-    # logrotate is left out: nothing rotates logs in a container (docs/deviations.md).
+    # logrotate is left out: nothing rotates logs in a container (deviations.md).
 
 # Mirrors rpm/percona-valkey.spec of valkey-packaging at valkey_packaging_commit: the upstream tag with
 # rpm/valkey-conf.patch, Percona's make flags (DEBUG="" V=1 BUILD_WITH_SYSTEMD=yes BUILD_TLS=yes PREFIX=/usr; the

@@ -256,22 +256,41 @@ S
 
 @test "locks: stash takes only generated lock files, unstash never replaces a committed one" {
   t=$BATS_TEST_TMPDIR/repo
-  mkdir -p "$t/jenkins/scripts" "$t/scripts/lib" "$t/images"
+  mkdir -p "$t/jenkins/scripts" "$t/scripts/lib" "$t/series/9.1/images" "$t/series/9.2/images"
   cp "$ROOT/jenkins/scripts/locks.sh" "$t/jenkins/scripts/"
   cp "$ROOT/scripts/lib/common.sh" "$t/scripts/lib/"
   cd "$t"
   git init -q . && git config user.email t@example.com && git config user.name t
-  echo committed > images/a.lock.json && git add images/a.lock.json && git commit -qm a
-  echo generated > images/b.lock.json
+  i=series/9.1/images
+  echo committed > $i/a.lock.json && git add $i/a.lock.json && git commit -qm a
+  echo generated > $i/b.lock.json
+  echo other > series/9.2/images/c.lock.json
   run jenkins/scripts/locks.sh stash
   [ "$status" -eq 0 ]
-  [ "$(ls out/ci-locks)" = b.lock.json ]
-  echo stale > out/ci-locks/a.lock.json
-  rm images/b.lock.json
+  [ "$(ls out/9.1/ci-locks)" = b.lock.json ]
+  echo stale > out/9.1/ci-locks/a.lock.json
+  rm $i/b.lock.json
   run jenkins/scripts/locks.sh unstash
   [ "$status" -eq 0 ]
-  [ "$(cat images/a.lock.json)" = committed ]
-  [ "$(cat images/b.lock.json)" = generated ]
+  [ "$(cat $i/a.lock.json)" = committed ]
+  [ "$(cat $i/b.lock.json)" = generated ]
+  # another series stashes into its own dir
+  SERIES=9.2 run jenkins/scripts/locks.sh stash
+  [ "$status" -eq 0 ]
+  [ "$(ls out/9.2/ci-locks)" = c.lock.json ]
+}
+
+# --- series.sh ----------------------------------------------------------------------------------------------------
+
+@test "series: every series/<series>/ with a versions.yaml, in version order" {
+  t=$BATS_TEST_TMPDIR/repo
+  mkdir -p "$t/jenkins/scripts" "$t/scripts/lib" "$t/series/9.10" "$t/series/9.2" "$t/series/9.1" "$t/series/x"
+  cp "$ROOT/jenkins/scripts/series.sh" "$ROOT/jenkins/scripts/lib.sh" "$t/jenkins/scripts/"
+  cp "$ROOT/scripts/lib/common.sh" "$t/scripts/lib/"
+  touch "$t/series/9.10/versions.yaml" "$t/series/9.2/versions.yaml" "$t/series/9.1/versions.yaml"
+  run "$t/jenkins/scripts/series.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '9.1\n9.2\n9.10')" ]
 }
 
 # --- preflight.sh -------------------------------------------------------------------------------------------------
@@ -308,4 +327,14 @@ S
   # shellcheck disable=SC2016 # literal text in the file
   grep -q 'publish.sh "$DOCKER_ORG" -wolfi' "$g"
   grep -q 'publish.sh perconalab -wolfi-ci' "$ROOT/jenkins/valkey-wolfi-incremental.groovy"
+}
+
+@test "jobs: the release job offers every series and only those; the incremental job goes through all of them" {
+  want=$(cd "$ROOT" && jenkins/scripts/series.sh | sed "s/.*/'&'/" | paste -sd, | sed 's/,/, /g')
+  grep -qF "choice(name: 'SERIES', choices: [$want]" "$ROOT/jenkins/valkey-wolfi-release.groovy"
+  g=$ROOT/jenkins/valkey-wolfi-incremental.groovy
+  grep -q "jenkins/scripts/series.sh" "$g"
+  # every per-series step loops over SERIES_LIST or the <series>:<image> pairs, none runs for the default series only
+  run grep -E "sh '(scripts/build\.sh|make report|jenkins/scripts/locks\.sh)" "$g"
+  [ "$status" -ne 0 ]
 }

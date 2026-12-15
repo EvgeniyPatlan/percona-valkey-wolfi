@@ -6,7 +6,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
 source "$here/lib/common.sh"
 
-file=${1:-versions/valkey.yaml}
+file=${1:-$VERSION_FILE}
 dir=${SOURCES_DIR:-sources}
 
 while read -r url sha base; do

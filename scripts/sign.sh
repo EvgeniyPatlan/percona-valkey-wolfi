@@ -23,7 +23,7 @@ esac
 case $mode in sign | verify) ;; *) die "unknown mode: $mode (sign|verify)" ;; esac
 
 registry=${REGISTRY:-localhost:5003}
-digest_file=${RESULTS_DIR:-out/results}/$name.digest
+digest_file=${RESULTS_DIR:-$OUT/results}/$name.digest
 [[ -s $digest_file ]] || die "no digest file $digest_file (make image-$name first)"
 digest=$(head -n1 "$digest_file")
 [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "bad digest in $digest_file"
@@ -43,7 +43,7 @@ fi
 
 if [[ $mode == sign ]]; then
   [[ -r $KEY_DIR/cosign.key ]] || die "no cosign key: $KEY_DIR/cosign.key (make keys)"
-  sbom_dir=${OUT_IMAGES:-out/images}/$name
+  sbom_dir=${OUT_IMAGES:-$OUT/images}/$name
   sbom=$sbom_dir/sbom-index.spdx.json
   if [[ ! -s $sbom ]]; then
     shopt -s nullglob

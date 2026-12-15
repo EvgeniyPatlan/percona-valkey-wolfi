@@ -24,3 +24,13 @@ known_image() {
   for i in $(images_list); do [[ $i == "$1" ]] && return 0; done
   return 1
 }
+
+# series_list: every release series of the repository (series/<series>/versions.yaml), in version order.
+series_list() {
+  local f
+  for f in series/*/versions.yaml; do
+    [[ -f $f ]] || continue
+    f=${f#series/}
+    echo "${f%/versions.yaml}"
+  done | sort -V
+}

@@ -1,11 +1,13 @@
-// valkey-wolfi-incremental: on every push, rebuild only what changed (scripts/build.sh), then run the test suites, the
-// CVE gate and signing of the images it rebuilt, and push those to docker.io/perconalab as <tag>-wolfi-ci (plus
+// valkey-wolfi-incremental: on every push, rebuild only what changed (scripts/build.sh), in every series (series/*/:
+// a change to one series' inputs rebuilds that series, a change to the shared tooling every series), then run the test
+// suites, the CVE gate and signing of the images it rebuilt, and push those to docker.io/perconalab as <tag>-wolfi-ci (plus
 // <full version>-<build number>-wolfi-ci). Signed with the CI key pair, never the release keys. The package repo,
 // stamps, digests, generated lock files and the local registry are cached in S3 between ephemeral agents, so
 // build.sh's plan sees the state of the last successful run. See jenkins/README.md.
 
 def sharedEntries = 'sources out/cache/git out/cache/ccache out/cache/cargo'
-def stateEntries = 'out/repo out/stamps out/results out/images out/ci-locks volume:valkey-wolfi-registry'
+// per series: out/<series>/{repo,stamps,results,images,ci-locks} (filled in once the checkout lists the series)
+def stateEntries = 'volume:valkey-wolfi-registry'
 def awsBinding = { -> [[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'AWS_CREDENTIALS_ID',
     accessKeyVariable: 'AWS_ACCESS_KEY_ID', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY']] }
 
@@ -51,10 +53,17 @@ pipeline {
         }
         stage('Restore caches') {
             steps {
+                script {
+                    env.SERIES_LIST = sh(returnStdout: true, script: 'jenkins/scripts/series.sh').trim().replaceAll('\\s+', ' ')
+                    for (s in env.SERIES_LIST.split(' ')) {
+                        stateEntries += ['repo', 'stamps', 'results', 'images', 'ci-locks'].collect { " out/${s}/${it}" }.join('')
+                    }
+                    echo "series: ${env.SERIES_LIST}"
+                }
                 withCredentials(awsBinding()) {
                     sh 'CACHE_URL="$CACHE_URL/shared" jenkins/scripts/cache.sh restore ' + sharedEntries
                     sh 'CACHE_URL="$CACHE_URL/incremental" jenkins/scripts/cache.sh restore ' + stateEntries
-                    sh 'jenkins/scripts/locks.sh unstash'
+                    sh 'for s in $SERIES_LIST; do SERIES=$s jenkins/scripts/locks.sh unstash; done'
                 }
             }
         }
@@ -69,10 +78,16 @@ pipeline {
         }
         stage('Plan') {
             steps {
+                // out/<series>/ci-changed.txt: the images of that series to rebuild; CHANGED: <series>:<image> pairs
                 sh '''
                     make tools-pull registry-up
-                    scripts/build.sh -n | tee out/ci-plan.txt
-                    jenkins/scripts/changed.sh images < out/ci-plan.txt > out/ci-changed.txt
+                    : > out/ci-changed.txt
+                    for s in $SERIES_LIST; do
+                        mkdir -p "out/$s"
+                        SERIES=$s scripts/build.sh -n | tee "out/$s/ci-plan.txt"
+                        jenkins/scripts/changed.sh images < "out/$s/ci-plan.txt" > "out/$s/ci-changed.txt"
+                        sed "s|^|$s:|" "out/$s/ci-changed.txt" >> out/ci-changed.txt
+                    done
                 '''
                 script {
                     env.CHANGED = readFile('out/ci-changed.txt').trim().replaceAll('\\s+', ' ')
@@ -84,15 +99,23 @@ pipeline {
             when { expression { env.CHANGED } }
             steps {
                 // BUILD_ID (the Jenkins build number) adds a <full version>-<n> tag to each rebuilt image
-                sh 'scripts/build.sh'
+                sh '''
+                    for s in $SERIES_LIST; do
+                        [ -s "out/$s/ci-changed.txt" ] || continue
+                        SERIES=$s scripts/build.sh
+                    done
+                '''
             }
         }
         stage('Test') {
             when { expression { env.CHANGED } }
             steps {
                 sh '''
-                    for t in $(jenkins/scripts/changed.sh tests $CHANGED); do
-                        make "$t"
+                    for s in $SERIES_LIST; do
+                        [ -s "out/$s/ci-changed.txt" ] || continue
+                        for t in $(jenkins/scripts/changed.sh tests $(cat "out/$s/ci-changed.txt")); do
+                            make SERIES="$s" "$t"
+                        done
                     done
                 '''
             }
@@ -103,9 +126,11 @@ pipeline {
                 withCredentials([string(credentialsId: 'valkey-wolfi-ci-cosign-password', variable: 'COSIGN_PASSWORD')]) {
                     sh '''
                         rc=0
-                        for i in $CHANGED; do make "scan-$i" || rc=1; done
+                        for c in $CHANGED; do make SERIES="${c%%:*}" "scan-${c#*:}" || rc=1; done
                         [ "$rc" = 0 ]
-                        for i in $CHANGED; do scripts/sign.sh sign "$i" && scripts/sign.sh verify "$i"; done
+                        for c in $CHANGED; do
+                            SERIES=${c%%:*} scripts/sign.sh sign "${c#*:}" && SERIES=${c%%:*} scripts/sign.sh verify "${c#*:}"
+                        done
                     '''
                 }
             }
@@ -115,14 +140,20 @@ pipeline {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'hub.docker.com',
                         usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
-                    sh 'COSIGN_PUB="$KEY_DIR/cosign.pub" jenkins/scripts/publish.sh perconalab -wolfi-ci $CHANGED'
+                    sh '''
+                        for s in $SERIES_LIST; do
+                            [ -s "out/$s/ci-changed.txt" ] || continue
+                            SERIES=$s COSIGN_PUB="$KEY_DIR/cosign.pub" \\
+                                jenkins/scripts/publish.sh perconalab -wolfi-ci $(cat "out/$s/ci-changed.txt")
+                        done
+                    '''
                 }
             }
         }
         stage('Save caches') {
             steps {
                 withCredentials(awsBinding()) {
-                    sh 'jenkins/scripts/locks.sh stash'
+                    sh 'for s in $SERIES_LIST; do SERIES=$s jenkins/scripts/locks.sh stash; done'
                     sh 'CACHE_URL="$CACHE_URL/shared" jenkins/scripts/cache.sh save ' + sharedEntries
                     sh 'CACHE_URL="$CACHE_URL/incremental" jenkins/scripts/cache.sh save ' + stateEntries
                 }
@@ -132,8 +163,9 @@ pipeline {
     post {
         always {
             sh 'jenkins/scripts/install-keys.sh clean ci || true'
-            sh 'make report || true'
-            archiveArtifacts artifacts: 'out/ci-plan.txt, out/report-*.tar.gz, out/results/**', allowEmptyArchive: true
+            sh 'for s in $SERIES_LIST; do make SERIES="$s" report || true; done'
+            archiveArtifacts artifacts: 'out/ci-changed.txt, out/*/ci-plan.txt, out/*/report-*.tar.gz, out/*/results/**',
+                allowEmptyArchive: true
         }
     }
 }

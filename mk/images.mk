@@ -1,6 +1,6 @@
-# Images (apko) and the local registry. scripts/apko-build.sh renders, locks (images/<name>.lock.json, committed),
-# builds (out/images/<name>/: image.tar + sbom-*.spdx.json) and publishes to $(REGISTRY); the index digest goes to
-# out/results/<name>.digest.
+# Images (apko) and the local registry. scripts/apko-build.sh renders, locks ($(SERIES_DIR)/images/<name>.lock.json, committed),
+# builds ($(OUT)/images/<name>/: image.tar + sbom-*.spdx.json) and publishes to $(REGISTRY); the index digest goes to
+# $(OUT)/results/<name>.digest. Both series share the registry: their tags differ (9.1.x / 9.2.x).
 IMAGES := percona-valkey percona-valkey-bundle percona-valkey-distroless
 REGISTRY ?= localhost:5003
 REGISTRY_NAME ?= valkey-wolfi-registry
@@ -33,12 +33,12 @@ $(addprefix image-,$(IMAGES)): image-%:
 images:
 	$(foreach i,$(IMAGES),$(MAKE) image-$(i) &&) true
 
-# Re-resolve every package and rewrite images/*.lock.json (then rebuild and commit the lock files).
+# Re-resolve every package and rewrite $(SERIES_DIR)/images/*.lock.json (then rebuild and commit the lock files).
 images-lock:
 	$(foreach i,$(IMAGES),RELOCK=1 $(MAKE) image-$(i) &&) true
 
 # Image reproducibility (spec section 9, part of phase-b after `images`): scripts/repro-images.sh builds every image a
-# second time from the lock files the first build used, with a fresh apko cache, separate output dirs (out/repro-images/) and
-# registry namespace ($(REGISTRY)/repro/...), and compares each index digest with out/results/<name>.digest.
+# second time from the lock files the first build used, with a fresh apko cache, separate output dirs ($(OUT)/repro-images/) and
+# registry namespace ($(REGISTRY)/repro/...), and compares each index digest with $(OUT)/results/<name>.digest.
 repro-images:
 	$(call logged, REGISTRY=$(REGISTRY) scripts/repro-images.sh $(IMAGES))

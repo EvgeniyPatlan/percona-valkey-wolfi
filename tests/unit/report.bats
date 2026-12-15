@@ -7,8 +7,9 @@ setup() {
   tree=$(git write-tree)
   c=$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git commit-tree "$tree" -m init)
   git update-ref HEAD "$c"
-  mkdir -p out/logs out/results versions
-  echo log > out/logs/a.log; echo res > out/results/x.txt; echo "k: v" > versions/valkey.yaml
+  mkdir -p out/9.1/logs out/9.1/results versions series/9.1
+  echo log > out/9.1/logs/a.log; echo res > out/9.1/results/x.txt; echo "t: v" > versions/tools.yaml
+  echo "k: v" > series/9.1/versions.yaml
 }
 
 @test "report bundles logs, results, versions and manifest" {
@@ -16,9 +17,11 @@ setup() {
   [ "$status" -eq 0 ]
   f=$(find out -name "report-*.tar.gz")
   list=$(tar tzf "$f")
-  [[ "$list" == *out/logs/a.log* ]]
-  [[ "$list" == *out/results/x.txt* ]]
-  [[ "$list" == *versions/valkey.yaml* ]]
+  [[ "$list" == *out/9.1/logs/a.log* ]]
+  [[ "$list" == *out/9.1/results/x.txt* ]]
+  [[ "$list" == *versions/tools.yaml* ]]
+  [[ "$list" == *series/9.1/versions.yaml* ]]
+  tar xzOf "$f" MANIFEST | grep -qx "series: 9.1"
   [[ "$list" == *MANIFEST* ]]
   tar xzOf "$f" MANIFEST | grep -q "$(git rev-parse HEAD)"
 }
@@ -30,9 +33,9 @@ setup() {
 }
 
 @test "report lists UNEXPECTED-PATH lines from the logs in the MANIFEST" {
-  printf 'x\nUNEXPECTED-PATH (moved into percona-valkey-tools): usr/lib/foo\n' > out/logs/pkg-percona-valkey-1.log
+  printf 'x\nUNEXPECTED-PATH (moved into percona-valkey-tools): usr/lib/foo\n' > out/9.1/logs/pkg-percona-valkey-1.log
   printf 'UNEXPECTED-PATH (moved into percona-valkey-tools): usr/lib/foo\nUNEXPECTED-PATH (moved into x): etc/bar\n' \
-    > out/logs/pkg-percona-valkey-2.log
+    > out/9.1/logs/pkg-percona-valkey-2.log
   run "$ROOT/scripts/report.sh"
   [ "$status" -eq 0 ]
   f=$(find out -name "report-*.tar.gz" | sort | tail -1)
@@ -49,7 +52,7 @@ setup() {
 }
 
 @test "report also lists BUILD-PATH LEAK lines (LEAK_SCAN=warn runs do not fail on them)" {
-  printf 'BUILD-PATH LEAK: usr/lib/x.so\n' > out/logs/pkg-a.log
+  printf 'BUILD-PATH LEAK: usr/lib/x.so\n' > out/9.1/logs/pkg-a.log
   run "$ROOT/scripts/report.sh"
   f=$(find out -name "report-*.tar.gz" | sort | tail -1)
   m=$(tar xzOf "$f" MANIFEST)
@@ -58,7 +61,7 @@ setup() {
 }
 
 @test "only package build logs are scanned (test names in other logs do not count)" {
-  printf 'ok 1 report lists UNEXPECTED-PATH lines\n' > out/logs/test-unit-1.log
+  printf 'ok 1 report lists UNEXPECTED-PATH lines\n' > out/9.1/logs/test-unit-1.log
   run "$ROOT/scripts/report.sh"
   f=$(find out -name "report-*.tar.gz" | sort | tail -1)
   tar xzOf "$f" MANIFEST | grep -qx 'unexpected_paths: 0'

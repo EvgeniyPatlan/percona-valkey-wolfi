@@ -7,7 +7,7 @@ setup() {
   T=$BATS_TEST_TMPDIR
   S="$ROOT/scripts/build.sh"
   mkdir -p "$T/bin" "$T/img" "$T/results" "$T/repo/x86_64" "$T/kd"
-  cp "$ROOT"/images/*.apko.yaml.tmpl "$T/img/"
+  cp "$ROOT"/series/9.1/images/*.apko.yaml.tmpl "$T/img/"
   touch "$T/kd/valkey-wolfi-dev.rsa.pub"
   # stub make: logs its target (with RELOCK), "builds" image-<name> by writing a lock with no local packages and a digest
   cat > "$T/bin/make" <<STUB
@@ -83,7 +83,7 @@ have_apks() {
   have_apks
   "$S" > /dev/null 2>&1
   sed 's/^rapidjson_commit: .*/rapidjson_commit: "0000000000000000000000000000000000000000"/' \
-    "$ROOT/versions/valkey.yaml" > "$T/v.yaml"
+    "$ROOT/series/9.1/versions.yaml" > "$T/v.yaml"
   VERSION_FILE=$T/v.yaml run "$S" -n --packages-only
   [[ $output == *"BUILD package percona-valkey-json (inputs changed)"* ]]
   [[ $output == *"BUILD package percona-valkey-bundle (inputs changed)"* ]]
@@ -91,7 +91,7 @@ have_apks() {
   [[ $output == *"SKIP  package percona-valkey-search (up to date)"* ]]
   # a server pin rebuilds every module built against its header
   sed 's/^valkey_commit: .*/valkey_commit: "0000000000000000000000000000000000000000"/' \
-    "$ROOT/versions/valkey.yaml" > "$T/v2.yaml"
+    "$ROOT/series/9.1/versions.yaml" > "$T/v2.yaml"
   VERSION_FILE=$T/v2.yaml run "$S" -n --packages-only
   [ "$(grep -c '(inputs changed)' <<< "$output")" -eq 8 ]
 }
@@ -145,7 +145,7 @@ EOF
 @test "a lock made from another image config is re-locked; a lock of the current config is kept" {
   have_apks
   "$S" > /dev/null 2>&1
-  "$ROOT/scripts/render.sh" "$T/img/percona-valkey-bundle.apko.yaml.tmpl" "$ROOT/versions/valkey.yaml" "$T/cfg.yaml" > /dev/null
+  "$ROOT/scripts/render.sh" "$T/img/percona-valkey-bundle.apko.yaml.tmpl" "$ROOT/series/9.1/versions.yaml" "$T/cfg.yaml" > /dev/null
   cur=$(python3 -c 'import base64,hashlib,sys; print(base64.b64encode(hashlib.sha256(open(sys.argv[1],"rb").read()).digest()).decode())' "$T/cfg.yaml")
   printf '{"config":{"checksum":"sha256-%s"},"contents":{"packages":[]}}\n' "$cur" > "$T/img/percona-valkey-bundle.lock.json"
   "$S" --images-only percona-valkey-bundle > /dev/null 2>&1

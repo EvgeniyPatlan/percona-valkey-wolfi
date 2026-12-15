@@ -63,11 +63,11 @@ mkapk() {
 }
 
 @test "a real melange apk with cmd:bash (compat-redis, if built locally) fails" {
-  apk=$(find "$ROOT/out/repo/x86_64" -name "percona-valkey-compat-redis-[0-9]*.apk" 2>/dev/null | head -n1 || true)
+  apk=$(find "$ROOT/out/9.1/repo/x86_64" -name "percona-valkey-compat-redis-[0-9]*.apk" 2>/dev/null | head -n1 || true)
   [ -n "$apk" ] || skip "no locally built percona-valkey-compat-redis apk"
   f=${apk##*/}; ver=${f#percona-valkey-compat-redis-}; ver=${ver%.apk}
   echo percona-valkey-compat-redis > "$T/tl"
-  run "$S" "$ROOT/out/repo" "$ver" "$T/tl"
+  run "$S" "$ROOT/out/9.1/repo" "$ver" "$T/tl"
   [ "$status" -eq 1 ]
   [[ $output == *"CMD-DEP percona-valkey-compat-redis: cmd:bash"* ]]
 }

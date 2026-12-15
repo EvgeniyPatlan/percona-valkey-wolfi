@@ -25,7 +25,7 @@ package:
 # Dependencies - decision: PINNED SOURCES, not --use-system-modules.
 #   submodules/CMakeLists.txt clones gRPC v1.70.1 (with its submodules: Abseil, Protobuf, re2, c-ares, zlib, ...),
 #   highwayhash and googletest (moving branches master/main) and google benchmark v1.8.3 at configure time, from the
-#   network, unpinned for two of them. Here every one of them is checked out at a pinned commit (versions/valkey.yaml
+#   network, unpinned for two of them. Here every one of them is checked out at a pinned commit (versions.yaml
 #   search_*) into .build-release/.deps/<name> before build.sh runs; the checkout helper skips a module whose
 #   directory is already there, and builds it from that source exactly as upstream does. The result: the dependency
 #   versions upstream and Percona build with, no network inside CMake, a reproducible input set.
@@ -54,7 +54,7 @@ environment:
       - linux-headers
       # ICU's configure looks for python3 (data build tooling); python-3.13 provides /usr/bin/python3
       - python-3.13
-      # gRPC: -DgRPC_SSL_PROVIDER=package, against search_openssl_dev (versions/valkey.yaml: OpenSSL 3.6, gRPC v1.70.1
+      # gRPC: -DgRPC_SSL_PROVIDER=package, against search_openssl_dev (versions.yaml: OpenSSL 3.6, gRPC v1.70.1
       # does not compile against OpenSSL 4)
       - @@search_openssl_dev@@
       - systemd-dev

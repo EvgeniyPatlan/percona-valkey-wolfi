@@ -44,7 +44,7 @@ vk_shell() {
 # vk_config <image>: the image config fields the drop-in claim covers, one per line ("key value"); the environment as
 # sorted variable names only (apko orders them by name; the values differ by version and are checked separately).
 # The user is printed as a uid: apko always writes the numeric uid (998), the official Dockerfile the name, which is
-# resolved in the image. SSL_CERT_FILE is left out: apko sets it in every image (docs/deviations.md; checked apart).
+# resolved in the image. SSL_CERT_FILE is left out: apko sets it in every image (deviations.md; checked apart).
 vk_config() {
   local user
   user=$(ps_docker image inspect -f '{{.Config.User}}' "$1") || return 1

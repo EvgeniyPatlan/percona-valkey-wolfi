@@ -8,6 +8,20 @@ die() { printf '[%s] ERROR %s\n' "$(ts)" "$*" >&2; exit 1; }
 # ts -> YYYYmmddTHHMMSSZ (UTC)
 ts() { date -u +%Y%m%dT%H%M%SZ; }
 
+# Release series. Each series/<series>/ holds the inputs of one Valkey line (versions.yaml, packages/, images/, vex/,
+# deviations.md); scripts/, mk/, tests/, jenkins/ and versions/tools.yaml are shared. Build output goes to
+# out/<series>/ (its own apk repo, so apko never resolves one series' apks for the other); the caches (out/cache) and
+# tools (out/tools) are shared. Paths are relative to the repo root, the cwd of every script.
+SERIES=${SERIES:-9.1}
+[[ $SERIES =~ ^[0-9]+\.[0-9]+$ ]] || {
+  echo "bad SERIES '$SERIES' (expected <major>.<minor>, e.g. 9.2)" >&2
+  exit 1
+}
+SERIES_DIR=${SERIES_DIR:-series/$SERIES}
+OUT=${OUT:-out/$SERIES}
+VERSION_FILE=${VERSION_FILE:-$SERIES_DIR/versions.yaml}
+export SERIES SERIES_DIR OUT VERSION_FILE
+
 # vars_get <file> <key>: value of flat "key: value" YAML; strips quotes/comments.
 vars_get() {
   local file=$1 key=$2 line val
@@ -59,7 +73,7 @@ tool() {
 # Paths whose content goes into the apks. Commits that touch only other paths (docs/, tests/, images/*.lock.json, ...)
 # do not change the commit recorded in the apks, so committing a lock file or a doc never invalidates the apk
 # checksums pinned by images/*.lock.json.
-BUILD_INPUT_PATHS=(packages scripts versions mk Makefile)
+BUILD_INPUT_PATHS=("$SERIES_DIR/packages" "$SERIES_DIR/versions.yaml" scripts versions mk Makefile)
 
 # build_commit [extra-pathspec...]: the commit to record in a build (melange --git-commit, image revision): the last
 # commit that touched BUILD_INPUT_PATHS (plus the extra pathspecs) in GIT_REPO (default .). Uncommitted changes under

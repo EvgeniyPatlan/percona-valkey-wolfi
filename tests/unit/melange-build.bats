@@ -31,7 +31,7 @@ STUB
 @test "command has arch, source date epoch and workspace dir" {
   run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
   [ "$status" -eq 0 ]
-  epoch=$(grep '^source_date_epoch' "$ROOT/versions/valkey.yaml" | tr -dc 0-9)
+  epoch=$(grep '^source_date_epoch' "$ROOT/series/9.1/versions.yaml" | tr -dc 0-9)
   grep -q -- '--privileged' "$TMP/calls"
   grep -q -- '--arch x86_64' "$TMP/calls"
   grep -q -- "SOURCE_DATE_EPOCH=$epoch" "$TMP/calls"
@@ -135,11 +135,24 @@ STUB
   grep -q -- "--keyring-append $APK_PUBKEY" "$TMP/calls"
 }
 
-@test "default output repo is out/repo" {
+@test "default output repo is out/<series>/repo" {
   cd "$ROOT"
   run "$ROOT/scripts/melange-build.sh" foo --workspace-root "$TMP/ws"
   [ "$status" -eq 0 ]
-  grep -q -- "--out-dir out/repo" "$TMP/calls"
+  grep -q -- "--out-dir out/9.1/repo " "$TMP/calls"
+  : > "$TMP/calls"
+  # the version file of 9.1: the series only chooses the paths here
+  SERIES=9.2 VERSION_FILE="$ROOT/series/9.1/versions.yaml" run "$ROOT/scripts/melange-build.sh" foo --workspace-root "$TMP/ws"
+  [ "$status" -eq 0 ]
+  grep -q -- "--out-dir out/9.2/repo " "$TMP/calls"
+  rmdir "$ROOT/out/9.2/repo" 2>/dev/null || true
+}
+
+@test "a malformed SERIES is refused before anything runs" {
+  SERIES=../x run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
+  [ "$status" -ne 0 ]
+  [[ $output == *"bad SERIES"* ]]
+  [ ! -e "$TMP/calls" ]
 }
 
 @test "source dir is a staged copy of package files plus referenced sources" {
@@ -176,13 +189,14 @@ STUB
   grep -E -- "test .*--repository-append $TMP/repo" "$TMP/calls" | grep -q -- "--repository-append $TMP/deps"
 }
 
-# mkgit: a git repo whose first commit touches a build input (packages/), so it is the recorded commit.
+# mkgit: a git repo whose first commit touches a build input of series 9.1 (series/9.1/packages/), so it is the
+# recorded commit.
 mkgit() {
   unset REPRO_GIT_COMMIT
-  mkdir -p "$TMP/gr/packages"
+  mkdir -p "$TMP/gr/series/9.1/packages"
   git -C "$TMP/gr" init -q
-  echo a > "$TMP/gr/packages/p"
-  git -C "$TMP/gr" add packages/p
+  echo a > "$TMP/gr/series/9.1/packages/p"
+  git -C "$TMP/gr" add series/9.1/packages/p
   git -C "$TMP/gr" -c user.name=t -c user.email=t@t commit -q -m inputs
   export GIT_REPO="$TMP/gr"
 }
@@ -196,19 +210,20 @@ mkgit() {
   grep -q -- "--git-commit $(git -C "$TMP/gr" rev-parse HEAD) " "$TMP/calls"
 }
 
-@test "commits that touch only docs, tests or image lock files do not change the recorded commit" {
+@test "commits that touch only docs, tests, image lock files or another series do not change the recorded commit" {
   mkgit
   want=$(git -C "$TMP/gr" rev-parse HEAD)
-  mkdir -p "$TMP/gr/docs" "$TMP/gr/images" "$TMP/gr/tests"
-  echo d > "$TMP/gr/docs/x.md"; echo l > "$TMP/gr/images/percona-valkey.lock.json"; echo t > "$TMP/gr/tests/t.bats"
+  mkdir -p "$TMP/gr/docs" "$TMP/gr/series/9.1/images" "$TMP/gr/tests" "$TMP/gr/series/9.2/packages"
+  echo d > "$TMP/gr/docs/x.md"; echo l > "$TMP/gr/series/9.1/images/percona-valkey.lock.json"; echo t > "$TMP/gr/tests/t.bats"
+  echo o > "$TMP/gr/series/9.2/packages/p"; echo o > "$TMP/gr/series/9.2/versions.yaml"
   git -C "$TMP/gr" add -A
   git -C "$TMP/gr" -c user.name=t -c user.email=t@t commit -q -m docs
   [ "$(git -C "$TMP/gr" rev-parse HEAD)" != "$want" ]
   run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
   [ "$status" -eq 0 ]
   grep -q -- "--git-commit $want " "$TMP/calls"
-  # a later commit to a build input (scripts, versions, mk, Makefile, packages) is recorded
-  for f in scripts/s versions/v mk/m Makefile; do
+  # a later commit to a build input (scripts, versions, mk, Makefile, the series' packages and versions.yaml) is recorded
+  for f in scripts/s versions/v mk/m Makefile series/9.1/versions.yaml series/9.1/packages/q; do
     mkdir -p "$TMP/gr/$(dirname "$f")"; echo x > "$TMP/gr/$f"
     git -C "$TMP/gr" add -A
     git -C "$TMP/gr" -c user.name=t -c user.email=t@t commit -q -m "$f"
@@ -237,7 +252,7 @@ mkgit() {
 }
 
 @test "dirty build inputs: recorded as <sha>-dirty with a warning" {
-  mkgit; touch "$TMP/gr/packages/x"
+  mkgit; touch "$TMP/gr/series/9.1/packages/x"
   run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
   [ "$status" -eq 0 ]
   [[ "$output" == *dirty* ]]
@@ -246,8 +261,9 @@ mkgit() {
 
 @test "changes outside the build inputs do not make the tree dirty" {
   mkgit
-  mkdir -p "$TMP/gr/docs" "$TMP/gr/images"
-  touch "$TMP/gr/docs/new.md" "$TMP/gr/images/percona-valkey.lock.json" "$TMP/gr/notes.txt"
+  mkdir -p "$TMP/gr/docs" "$TMP/gr/series/9.1/images" "$TMP/gr/series/9.2/packages"
+  touch "$TMP/gr/docs/new.md" "$TMP/gr/series/9.1/images/percona-valkey.lock.json" "$TMP/gr/notes.txt"
+  touch "$TMP/gr/series/9.2/packages/new"
   RELEASE=1 run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
   [ "$status" -eq 0 ]
   grep -q -- "--git-commit $(git -C "$TMP/gr" rev-parse HEAD) " "$TMP/calls"
@@ -255,7 +271,7 @@ mkgit() {
 }
 
 @test "dirty build inputs with RELEASE=1 die unless ALLOW_DIRTY=1" {
-  mkgit; touch "$TMP/gr/packages/x"
+  mkgit; touch "$TMP/gr/series/9.1/packages/x"
   RELEASE=1 run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
   [ "$status" -ne 0 ]; [[ "$output" == *"dirty"* ]]
   RELEASE=1 ALLOW_DIRTY=1 run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
@@ -264,7 +280,7 @@ mkgit() {
 }
 
 @test "REPRO_GIT_COMMIT overrides detection" {
-  mkgit; touch "$TMP/gr/packages/x"
+  mkgit; touch "$TMP/gr/series/9.1/packages/x"
   RELEASE=1 REPRO_GIT_COMMIT=abc123 run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
   [ "$status" -eq 0 ]
   grep -q -- '--git-commit abc123 ' "$TMP/calls"
@@ -285,7 +301,7 @@ STUB
 }
 
 @test "no-cmd-deps: a listed package with a cmd: dependency fails the build before melange test" {
-  ver=$(grep "^valkey_version:" "$ROOT/versions/valkey.yaml" | tr -dc 0-9.)
+  ver=$(grep "^valkey_version:" "$ROOT/series/9.1/versions.yaml" | tr -dc 0-9.)
   [ "$ver" = 9.1.3 ] || skip "fixture assumes valkey_version 9.1.3"
   printf 'foo\n' > "$TMP/pkgs/foo/no-cmd-deps"
   stub_build_apk so:libc.so.6 cmd:sh

@@ -84,7 +84,7 @@ Y
   [[ "$output" != *orphan* ]]
 }
 @test "list-source-pairs on the real versions file: every listed pair has a 64-hex sha256" {
-  run "$ROOT/scripts/list-source-pairs.sh" "$ROOT/versions/valkey.yaml"
+  run "$ROOT/scripts/list-source-pairs.sh" "$ROOT/series/9.1/versions.yaml"
   [ "$status" -eq 0 ]
   # (no tarball is pinned yet: the recipes clone their sources by tag and commit)
   [ -z "$output" ] || while read -r url sha base; do

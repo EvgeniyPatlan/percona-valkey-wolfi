@@ -98,10 +98,10 @@ search_benchmark_tag: "v1.8.3"
 search_benchmark_commit: "344117638c8ff7e239044fd0fa7085839fc03021"
 # gRPC is built with -DgRPC_SSL_PROVIDER=package: these are its OpenSSL headers. OpenSSL 3.6: gRPC 1.70.1 does not
 # compile against OpenSSL 4 (grpc_tls_crl_provider.cc:59, X509_CRL_get_issuer() now returns const X509_NAME *); the
-# module then loads libssl.so.3 next to the server's libssl.so.4 (docs/deviations.md)
+# module then loads libssl.so.3 next to the server's libssl.so.4 (deviations.md)
 search_openssl_dev: "openssl-dev~3.6"
 
-# --- Official images (the drop-in targets of the image tests, docs/deviations.md) ---
+# --- Official images (the drop-in targets of the image tests, deviations.md) ---
 # percona/valkey:9.1.2 (newest GA tag, UBI 9 minimal); amd64 manifest sha256:65edf0c466d0...3433
 official_valkey_image: "docker.io/percona/valkey@sha256:aee98a49b83055ddbda28122001b4dd49c2d14b330e6d1a9ac9ade85338db9cc"
 official_valkey_version: "9.1.2"

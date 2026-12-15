@@ -4,7 +4,7 @@
 # Environment:
 #   DOCKER        docker command (default docker)
 #   PS_PULL       0: do not `docker pull` the images in setup_file (they must then be in the local docker already)
-#   VERSION_FILE  version pins (default versions/valkey.yaml)
+#   VERSION_FILE  version pins (default series/$SERIES/versions.yaml, SERIES default 9.1)
 #   REGISTRY      where the images under test are (default localhost:5003)
 #
 # Everything a test creates (containers, volumes, networks) is recorded in $PS_STATE_DIR and removed by ps_cleanup,
@@ -15,7 +15,7 @@ PS_ROOT=$(cd "$PS_HELPERS_DIR/../.." && pwd)
 # shellcheck source=../../scripts/lib/common.sh
 source "$PS_ROOT/scripts/lib/common.sh"
 
-VERSION_FILE=${VERSION_FILE:-$PS_ROOT/versions/valkey.yaml}
+VERSION_FILE=${VERSION_FILE:-$PS_ROOT/series/${SERIES:-9.1}/versions.yaml}
 REGISTRY=${REGISTRY:-localhost:5003}
 PS_TOOLS_FILE=${PS_TOOLS_FILE:-$PS_ROOT/versions/tools.yaml}
 PS_STATE_DIR=${PS_STATE_DIR:-${BATS_TEST_TMPDIR:-${BATS_FILE_TMPDIR:-$(mktemp -d)}}/ps-state}

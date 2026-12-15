@@ -2,7 +2,7 @@
 # suite pulls its images from the registry in setup_file (a failed pull fails the suite; PS_PULL=0 uses images already
 # in the local docker), and scripts/run-bats.sh fails a suite in which every test was skipped. Each test runs the same
 # checks against the official image (pinned by digest in the version file) where one exists; every difference is in
-# docs/deviations.md.
+# deviations.md.
 RUN_BATS = scripts/run-bats.sh $(BATS)
 pin = $(shell source scripts/lib/common.sh; vars_get $(VERSION_FILE) $(1))
 
