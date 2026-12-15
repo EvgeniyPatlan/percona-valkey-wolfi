@@ -7,9 +7,9 @@
 #   3. apko build -> out/images/<name>/image.tar (docker load) + SBOMs out/images/<name>/sbom-*.spdx.json
 #   4. apko publish -> $REGISTRY (default localhost:5003) with the tags below; the index digest is written to
 #      out/results/<name>.digest (compare runs with `scripts/verify-repro.sh images`).
-# Tags: percona-valkey:<series>, :<version> (as the official :9.1 / :9.1.2; + :<version>-<BUILD_ID> when set);
+# Tags: percona-valkey:<series>, :<version> (as the official :9.1 / :9.1.5; + :<version>-<BUILD_ID> when set);
 # percona-valkey-bundle the same in its own repository; the distroless image is the percona-valkey repository with a
-# -distroless suffix (9.1-distroless, 9.1.3-distroless).
+# -distroless suffix (9.1-distroless, 9.1.5-distroless).
 # Reproducible inputs: build date from source_date_epoch, VCS autodetection off, the revision annotation is the last
 # commit that touched the build inputs or images/*.tmpl (<sha>-dirty when those have uncommitted changes; RELEASE=1
 # refuses that unless ALLOW_DIRTY=1).

@@ -40,14 +40,19 @@ have_apks() {
 }
 
 @test "fresh tree: every package and image is planned, a dry run calls nothing" {
+  vf=$ROOT/series/9.1/versions.yaml
+  v=$(grep '^valkey_version:' "$vf" | cut -d'"' -f2)
+  bv=$(grep '^bundle_version:' "$vf" | cut -d'"' -f2)
+  jv=$(grep '^json_version:' "$vf" | cut -d'"' -f2)
+  sv=$(grep '^search_version:' "$vf" | cut -d'"' -f2)
   run "$S" -n
   [ "$status" -eq 0 ]
   [ "$(grep -c '^BUILD package' <<< "$output")" -eq 8 ]
-  [[ $output == *"BUILD package percona-valkey (no $T/repo/x86_64/percona-valkey-9.1.3-r0.apk)"* ]]
-  [[ $output == *"BUILD package percona-valkey-docker-scripts (no $T/repo/x86_64/percona-valkey-docker-scripts-9.1.3-r0.apk)"* ]]
-  [[ $output == *"BUILD package percona-valkey-json (no $T/repo/x86_64/percona-valkey-json-1.0.3-r0.apk)"* ]]
-  [[ $output == *"BUILD package percona-valkey-search (no $T/repo/x86_64/percona-valkey-search-1.2.1-r0.apk)"* ]]
-  [[ $output == *"BUILD package percona-valkey-bundle (no $T/repo/x86_64/percona-valkey-bundle-9.1.3-r0.apk)"* ]]
+  [[ $output == *"BUILD package percona-valkey (no $T/repo/x86_64/percona-valkey-$v-r0.apk)"* ]]
+  [[ $output == *"BUILD package percona-valkey-docker-scripts (no $T/repo/x86_64/percona-valkey-docker-scripts-$v-r0.apk)"* ]]
+  [[ $output == *"BUILD package percona-valkey-json (no $T/repo/x86_64/percona-valkey-json-$jv-r0.apk)"* ]]
+  [[ $output == *"BUILD package percona-valkey-search (no $T/repo/x86_64/percona-valkey-search-$sv-r0.apk)"* ]]
+  [[ $output == *"BUILD package percona-valkey-bundle (no $T/repo/x86_64/percona-valkey-bundle-$bv-r0.apk)"* ]]
   [[ $output == *"BUILD image percona-valkey (no lock file (first build))"* ]]
   [[ $output == *"BUILD image percona-valkey-bundle (no lock file (first build))"* ]]
   [[ $output == *"BUILD image percona-valkey-distroless (no lock file (first build))"* ]]
