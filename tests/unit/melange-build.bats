@@ -444,3 +444,42 @@ STUB
   run grep -q -- '--keyring-append /keys/' "$TMP/calls"
   [ "$status" -ne 0 ]
 }
+
+# reference_apk <repo>: foo's apk in <repo>/x86_64 whose recorded config pins one build package.
+reference_apk() {
+  local d=$TMP/refrec
+  mkdir -p "$d" "$1/x86_64"
+  printf 'environment:\n  contents:\n    packages:\n      - busybox=1.38.0-r4\n' > "$d/.melange.yaml"
+  touch "$d/.PKGINFO"
+  tar -czf "$1/x86_64/foo-$(grep '^valkey_version' "$ROOT/series/9.1/versions.yaml" | awk '{print $2}' | tr -d '"')-r0.apk" \
+    -C "$d" .PKGINFO .melange.yaml
+}
+
+@test "--pin-env-from: builds a recipe whose build packages are the reference apk's recorded ones" {
+  printf 'package:\n  name: foo\n  version: @@valkey_version@@\nenvironment:\n  contents:\n    packages:\n      - busybox\n' \
+    > "$TMP/pkgs/foo/melange.yaml.tmpl"
+  reference_apk "$TMP/ref"
+  run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}" --no-cache --pin-env-from "$TMP/ref"
+  [ "$status" -eq 0 ]
+  # pinned in place: the SBOM records the recipe path, which must be the reference build's
+  rendered=$TMP/rendered/foo.yaml
+  grep -qx '      - busybox=1.38.0-r4' "$rendered"
+  run grep -qx '      - busybox' "$rendered"; [ "$status" -ne 0 ]
+  grep -E -- "build $rendered " "$TMP/calls"
+  grep -E -- "test $rendered foo " "$TMP/calls"
+  [ ! -e "$TMP/rendered/foo.pinned.yaml" ]
+}
+
+@test "--pin-env-from without the reference apk fails before melange runs" {
+  run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}" --pin-env-from "$TMP/nothing"
+  [ "$status" -ne 0 ]
+  [[ $output == *"reference apk"* ]]
+  [ ! -e "$TMP/calls" ] || ! grep -q 'melange' "$TMP/calls"
+}
+
+@test "without --pin-env-from the plain rendered recipe is built" {
+  run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
+  [ "$status" -eq 0 ]
+  grep -E -- "build $TMP/rendered/foo.yaml " "$TMP/calls"
+  run grep -q '=' "$TMP/rendered/foo.yaml"; [ "$status" -ne 0 ]
+}
