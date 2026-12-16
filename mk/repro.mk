@@ -9,6 +9,9 @@ B ?= $(REPRO_B)
 
 # Second (no-cache) build of every package, in PACKAGES order, into $(OUT)/repo-repro. Roughly doubles the package build
 # time (the first build benefits from ccache, this one does not). Needed before a full verify-repro.
+# Each repro build uses the build packages its reference apk in $(REPRO_A) recorded, at the recorded versions
+# (melange-build.sh --pin-env-from): Wolfi publishes new revisions all the time, and an apk records its resolved build
+# environment, so an unpinned rebuild hours later differs from the reference even when every built file is identical.
 repro-all:
 	$(call logged, $(foreach p,$(PACKAGES),$(MAKE) --no-print-directory repro-build PKG=$(p) &&) true)
 
@@ -22,7 +25,7 @@ clean-workspaces:
 repro-build:
 	@test -n "$(PKG)" || { echo "usage: make repro-build PKG=<name>" >&2; exit 2; }
 	$(call logged, MIN_GB=$(MIN_GB) scripts/check-disk.sh && \
-	  scripts/melange-build.sh $(PKG) --no-cache --workspace-root $(OUT)/ws-repro --out $(REPRO_B) --deps-repo $(REPRO_A))
+	  scripts/melange-build.sh $(PKG) --no-cache --workspace-root $(OUT)/ws-repro --out $(REPRO_B) --deps-repo $(REPRO_A) --pin-env-from $(REPRO_A))
 
 # Set SUBSET=1 when $(OUT)/repo-repro holds only some packages (per-package runs): names only in A are then skipped.
 verify-repro:

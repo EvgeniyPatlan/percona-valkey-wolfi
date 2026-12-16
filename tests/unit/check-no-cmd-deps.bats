@@ -65,6 +65,9 @@ mkapk() {
 @test "a real melange apk with cmd:bash (compat-redis, if built locally) fails" {
   apk=$(find "$ROOT/out/9.1/repo/x86_64" -name "percona-valkey-compat-redis-[0-9]*.apk" 2>/dev/null | head -n1 || true)
   [ -n "$apk" ] || skip "no locally built percona-valkey-compat-redis apk"
+  # a recipe change can drop the generated dependency (9.1.5: none); the check is only exercised when it is there
+  tar --ignore-zeros -xzOf "$apk" .PKGINFO 2>/dev/null | grep -qx 'depend = cmd:bash' ||
+    skip "the locally built $(basename "$apk") has no cmd:bash dependency"
   f=${apk##*/}; ver=${f#percona-valkey-compat-redis-}; ver=${ver%.apk}
   echo percona-valkey-compat-redis > "$T/tl"
   run "$S" "$ROOT/out/9.1/repo" "$ver" "$T/tl"

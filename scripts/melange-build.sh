@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # melange-build.sh <name> [--workspace-root <dir>] [--out <repo-dir>] [--no-cache] [--deps-repo <repo-dir>]
+#                  [--pin-env-from <repo-dir>]
 # Renders packages/<name>/melange.yaml.tmpl and builds it with melange (privileged container).
 # melange copies --source-dir into the build and the test workspace (/home/build), so a per-package
 # source dir is staged first: everything in packages/<name>/ except the template (patches/, tests/,
@@ -7,6 +8,8 @@
 # sources dir whose name appears in the rendered recipe (hardlinked).
 # Output repo defaults to out/repo. --deps-repo is where build dependencies are resolved from (default: the output
 # repo); reproducibility builds pass out/repo so the recorded build config and the inputs match the reference build.
+# --pin-env-from: build with the build packages that <repo-dir>'s apk of this package recorded, pinned to their
+# versions (scripts/pin-build-env.sh), so Wolfi updates since that build do not change the recorded config.
 # The per-package workspace is deleted first (no stale objects) and again on
 # success; after a failed build OR failed `melange test` it is kept on purpose, for debugging.
 set -euo pipefail
@@ -17,17 +20,18 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/lib/keys.sh"
 cd "$here/.."
 
-usage() { die "usage: melange-build.sh <name> [--workspace-root <dir>] [--out <repo-dir>] [--no-cache] [--deps-repo <repo-dir>]"; }
+usage() { die "usage: melange-build.sh <name> [--workspace-root <dir>] [--out <repo-dir>] [--no-cache] [--deps-repo <repo-dir>] [--pin-env-from <repo-dir>]"; }
 (($#)) || usage
 name=$1
 shift
-ws_root=$OUT/workspace repo=$OUT/repo cache=1 deps=
+ws_root=$OUT/workspace repo=$OUT/repo cache=1 deps='' pin_from=''
 while (($#)); do
   case $1 in
     --workspace-root) (($# >= 2)) || usage; ws_root=$2; shift 2 ;;
     --out) (($# >= 2)) || usage; repo=$2; shift 2 ;;
     --no-cache) cache=0; shift ;;
     --deps-repo) (($# >= 2)) || usage; deps=$2; shift 2 ;;
+    --pin-env-from) (($# >= 2)) || usage; pin_from=$2; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -70,6 +74,12 @@ pkg_full_version() {
     p && /^  version:/ { v = $2 } p && /^  epoch:/ { e = $2 }
     END { gsub(/"/, "", v); if (v == "") exit 1; print v "-r" (e == "" ? 0 : e) }' "$1"
 }
+
+if [[ -n $pin_from ]]; then
+  full=$(pkg_full_version "$rendered") || die "cannot read package version/epoch from $rendered"
+  # in place: the apk's SBOM records the recipe's path, which must stay the reference build's
+  "$here/pin-build-env.sh" "$pin_from/x86_64/$name-$full.apk" "$rendered" "$rendered"
+fi
 
 ws=$ws_root/$name
 rm_ws() {
