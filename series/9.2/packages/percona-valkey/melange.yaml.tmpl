@@ -373,8 +373,8 @@ test:
     - name: file layout and modes of the rpm
       runs: |
         # modes only: `melange test` installs without applying owners (they are checked on the apk tree in the
-        # "Check ownership" build step)
-        test "$(stat -c '%a' /etc/valkey)" = 1770
+        # "Check ownership" build step). Nor does it keep /etc/valkey's 1770 (it comes out 750): that mode is checked
+        # on the apk tree in the same build step, and in the images (apko `paths`, tests/image/valkey.bats).
         test "$(stat -c '%a' /etc/valkey/default.conf)" = 640
         test "$(stat -c '%a' /etc/valkey/includes/valkey.defaults.conf)" = 640
         for p in /var/lib/valkey /var/lib/valkey/default /var/log/valkey /var/log/valkey/default; do
