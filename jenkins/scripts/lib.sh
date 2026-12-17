@@ -34,3 +34,63 @@ series_list() {
     echo "${f%/versions.yaml}"
   done | sort -V
 }
+
+# registry_login_dir <registry>: a new docker config dir (mode 700, outside the repo) holding a login for <registry>
+# from DOCKER_USER + DOCKER_PASS (both unset: anonymous, an empty config). Prints the dir; the caller removes it.
+# The password goes only into the file, never onto a command line.
+registry_login_dir() {
+  local registry=$1 cfg key auth
+  if [[ -n ${DOCKER_USER:-} || -n ${DOCKER_PASS:-} ]]; then
+    [[ -n ${DOCKER_USER:-} && -n ${DOCKER_PASS:-} ]] || die "set both DOCKER_USER and DOCKER_PASS"
+  fi
+  cfg=$(mktemp -d) || die "mktemp failed"
+  chmod 700 "$cfg" || die "chmod $cfg failed"
+  if [[ -n ${DOCKER_USER:-} ]]; then
+    case $registry in docker.io | index.docker.io | registry-1.docker.io) key=https://index.docker.io/v1/ ;; *) key=$registry ;; esac
+    auth=$(printf '%s:%s' "$DOCKER_USER" "$DOCKER_PASS" | base64 | tr -d '\n')
+    (umask 077 && printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$key" "$auth" > "$cfg/config.json") ||
+      die "cannot write $cfg/config.json"
+  else
+    echo '{}' > "$cfg/config.json" || die "cannot write $cfg/config.json"
+  fi
+  echo "$cfg"
+}
+
+# cosign_pub_abs: COSIGN_PUB made absolute; dies unless it names a readable file.
+cosign_pub_abs() {
+  [[ -n ${COSIGN_PUB:-} && -r $COSIGN_PUB ]] || die "COSIGN_PUB must name the cosign public key (got '${COSIGN_PUB:-}')"
+  echo "$(cd "$(dirname "$COSIGN_PUB")" && pwd)/$(basename "$COSIGN_PUB")"
+}
+
+# verify_signed <ref> [cosign flags...]: `cosign verify` and `cosign verify-attestation --type spdxjson` of <ref> with
+# the key $COSIGN_PUB (absolute), in the cosign container with the docker run args of the array TOOL_RUN (user,
+# network, login config). Dies when either fails.
+verify_signed() {
+  local ref=$1
+  shift
+  local cosign=(tool cosign "${TOOL_RUN[@]}" -v "$COSIGN_PUB:/keys/cosign.pub:ro" --)
+  "${cosign[@]}" verify --key /keys/cosign.pub "$@" --insecure-ignore-tlog "$ref" > /dev/null ||
+    die "$ref: cosign verify failed"
+  "${cosign[@]}" verify-attestation --type spdxjson --key /keys/cosign.pub "$@" --insecure-ignore-tlog \
+    "$ref" > /dev/null || die "$ref: SBOM attestation does not verify"
+}
+
+# read_published <list>: check every line of a published list (publish.sh, promote.sh) and print it back;
+# dies on a missing file, an empty list or a bad line. Line: <image> TAB <registry>/<org>/<repo> TAB <digest> TAB
+# <tag>[,<tag>...], the repository being the image's own (image_repo); every line in the same registry. A last line
+# without a newline counts like any other.
+read_published() {
+  local list=$1 image repo digest tags n=0 registry=''
+  [[ -s $list ]] || die "no published list $list (or it is empty)"
+  while IFS=$'\t' read -r image repo digest tags || [[ -n $image ]]; do
+    n=$((n + 1))
+    known_image "$image" || die "$list:$n: unknown image '$image'"
+    [[ $repo =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z0-9]+/[a-z0-9-]+$ && ${repo##*/} == "$(image_repo "$image")" ]] ||
+      die "$list:$n: bad repository '$repo' for $image"
+    [[ -z $registry || ${repo%%/*} == "$registry" ]] || die "$list:$n: $repo is not in $registry: one registry per list"
+    registry=${repo%%/*}
+    [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "$list:$n: bad digest '$digest'"
+    [[ $tags =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]] || die "$list:$n: bad tags '$tags'"
+    printf '%s\t%s\t%s\t%s\n' "$image" "$repo" "$digest" "$tags"
+  done < "$list"
+}
