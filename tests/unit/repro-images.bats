@@ -74,3 +74,11 @@ STUB
   run "$S"
   [ "$status" -ne 0 ]
 }
+
+@test "without IMAGES_DIR the lock files are read from the series directory" {
+  mkdir -p "$T/series/9.9/images"
+  mv "$T"/img/*.lock.json "$T/series/9.9/images/"
+  run env -u IMAGES_DIR SERIES_DIR="$T/series/9.9" "$S" one two
+  [ "$status" -eq 0 ]
+  grep -q '^two ' "$T/calls"
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # repro-images.sh <image>...
 # Image reproducibility (spec section 9): a second, independent build of each image from the lock file the first
-# build used (images/<name>.lock.json, so the same locked apks), compared by index digest with the first build
+# build used ($SERIES_DIR/images/<name>.lock.json, so the same locked apks), compared by index digest with the first build
 # (out/results/<name>.digest from `make images`). The second build uses a fresh apko cache, its own output dirs
 # (out/repro-images/{images,results}) and its own registry namespace ($REGISTRY/repro/...), so it never overwrites the
 # first build's tags, digests or SBOMs that scan/sign use. RELOCK is cleared: the lock files must not change.
@@ -14,7 +14,7 @@ cd "$here/.."
 
 (($#)) || die "usage: repro-images.sh <image>..."
 build=${APKO_BUILD:-$here/apko-build.sh}
-images_dir=${IMAGES_DIR:-images}
+images_dir=${IMAGES_DIR:-$SERIES_DIR/images}
 results=${RESULTS_DIR:-$OUT/results}
 repro=${REPRO_DIR:-$OUT/repro-images}
 registry=${REGISTRY:-localhost:5003}
