@@ -11,6 +11,8 @@ valkey_tag: "9.2.2"
 valkey_version: "9.2.2"
 # the image tag series (percona/valkey:9.2)
 valkey_series: "9.2"
+# the series whose images also get the latest tag (latest, latest-distroless): "true" in exactly one series
+image_latest: "true"
 # commit of the tag (a lightweight tag)
 valkey_commit: "c949477343c6fcdd984530d905f8b73f35951da8"
 # the rpm release of Percona's 9.2.2 build (percona-valkey-9.2.2-1, rpm/percona-valkey.spec)

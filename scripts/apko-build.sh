@@ -9,7 +9,8 @@
 #      out/results/<name>.digest (compare runs with `scripts/verify-repro.sh images`).
 # Tags: percona-valkey:<series>, :<version> (as the official :9.1 / :9.1.5; + :<version>-<BUILD_ID> when set);
 # percona-valkey-bundle the same in its own repository; the distroless image is the percona-valkey repository with a
-# -distroless suffix (9.1-distroless, 9.1.5-distroless).
+# -distroless suffix (9.1-distroless, 9.1.5-distroless). The series with image_latest "true" in its versions.yaml
+# (one series: 9.2) also tags latest (latest-distroless for the distroless image).
 # Reproducible inputs: build date from source_date_epoch, VCS autodetection off, the revision annotation is the last
 # commit that touched the build inputs or images/*.tmpl (<sha>-dirty when those have uncommitted changes; RELEASE=1
 # refuses that unless ALLOW_DIRTY=1).
@@ -80,8 +81,12 @@ build_date=$(date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ)
 # lib/common.sh); committing images/*.lock.json or docs does not change it, so the image digest stays reproducible.
 commit=$(build_commit "$SERIES_DIR/images/*.tmpl") || die "cannot determine the build-input commit (see above)"
 
+latest=$(v image_latest) || die "no image_latest in $version_file"
+[[ $latest == true || $latest == false ]] || die "bad image_latest '$latest' in $version_file: must be true or false"
+
 tags=("$registry/$repo_name:$series$suffix")
 [[ $full == "$series" ]] || tags+=("$registry/$repo_name:$full$suffix")
+[[ $latest == false ]] || tags+=("$registry/$repo_name:latest$suffix")
 if [[ -n ${BUILD_ID:-} ]]; then
   [[ $BUILD_ID =~ ^[A-Za-z0-9._-]+$ ]] || die "bad BUILD_ID: $BUILD_ID"
   tags+=("$registry/$repo_name:$full-$BUILD_ID$suffix")

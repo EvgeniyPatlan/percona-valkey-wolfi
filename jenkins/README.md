@@ -10,6 +10,9 @@ unchanged except for the SCM URL. The jobs only drive the repo's own `make` targ
 | `valkey-wolfi-release` | by hand, one `SERIES` per run | `RELEASE=1 make all`, then `jenkins/scripts/publish.sh` | only with `PUBLISH`: `docker.io/<DOCKER_ORG>/<repo>:<tag>-wolfi` |
 | `valkey-wolfi-incremental` | GitHub push to `main` | `scripts/build.sh` for every series (`jenkins/scripts/series.sh`), then the suites, CVE gate and signing of the images it rebuilt | `docker.io/perconalab/<repo>:<tag>-wolfi-ci` (and `<full version>-<build number>-wolfi-ci`) |
 
+The newest series (`image_latest: "true"` in its `versions.yaml`, now 9.2) also publishes `latest-wolfi` and
+`latest-distroless-wolfi` (`latest-wolfi-ci` from the incremental job); 9.1 does not move them.
+
 Every published tag ends in `-wolfi` (`publish.sh` refuses any other suffix), so the official images' tags are never
 written. Images keep their digest on the way to Docker Hub (`oras copy -r` copies the image with its cosign signature
 and SBOM attestation bundles); `publish.sh` verifies the local image before the copy and the pushed one after it:

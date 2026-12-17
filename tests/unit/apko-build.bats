@@ -230,6 +230,36 @@ mkgit_img() {
   run bash -c "grep -o 'percona-valkey:[^ ]*' <<<'$line' | grep -q -- -distroless"; [ "$status" -ne 0 ]
 }
 
+@test "latest: the series with image_latest true tags latest (latest-distroless), the others do not" {
+  run env SERIES=9.2 SERIES_DIR="$ROOT/series/9.2" "$ROOT/scripts/apko-build.sh" percona-valkey
+  [ "$status" -eq 0 ]
+  [[ $(grep -E -- ' publish ' "$TMP/calls" | tail -n1) == *"localhost:5003/percona-valkey:latest "* ]]
+  run env SERIES=9.2 SERIES_DIR="$ROOT/series/9.2" "$ROOT/scripts/apko-build.sh" percona-valkey-distroless
+  [[ $(grep -E -- ' publish ' "$TMP/calls" | tail -n1) == *"localhost:5003/percona-valkey:latest-distroless "* ]]
+  run env SERIES=9.2 SERIES_DIR="$ROOT/series/9.2" "$ROOT/scripts/apko-build.sh" percona-valkey-bundle
+  [[ $(grep -E -- ' publish ' "$TMP/calls" | tail -n1) == *"localhost:5003/percona-valkey-bundle:latest "* ]]
+  : > "$TMP/calls"
+  run env SERIES=9.1 SERIES_DIR="$ROOT/series/9.1" "$ROOT/scripts/apko-build.sh" percona-valkey
+  [ "$status" -eq 0 ]
+  run grep -E -- ' publish .*:latest' "$TMP/calls"; [ "$status" -ne 0 ]
+}
+
+@test "latest: image_latest is required, true or false, and true in exactly one series (9.2)" {
+  run grep -l '^image_latest: "true"$' "$ROOT"/series/*/versions.yaml
+  [ "$status" -eq 0 ]
+  [ "$output" = "$ROOT/series/9.2/versions.yaml" ]
+  for f in "$ROOT"/series/*/versions.yaml; do grep -Eq '^image_latest: "(true|false)"$' "$f"; done
+  mkdir -p "$TMP/s"
+  grep -v '^image_latest:' "$ROOT/series/9.2/versions.yaml" > "$TMP/s/versions.yaml"
+  run env SERIES_DIR="$TMP/s" "$ROOT/scripts/apko-build.sh" percona-valkey
+  [ "$status" -ne 0 ]
+  [[ $output == *"image_latest"* ]]
+  sed 's/^image_latest: .*/image_latest: "yes"/' "$ROOT/series/9.2/versions.yaml" > "$TMP/s/versions.yaml"
+  run env SERIES_DIR="$TMP/s" "$ROOT/scripts/apko-build.sh" percona-valkey
+  [ "$status" -ne 0 ]
+  [[ $output == *"image_latest"* ]]
+}
+
 @test "bundle image: its own repository, series and bundle version tags (+ BUILD_ID), the server's commit time" {
   vf=$ROOT/series/9.1/versions.yaml
   v=$(grep '^bundle_version:' "$vf" | cut -d'"' -f2)
