@@ -19,6 +19,23 @@ and SBOM attestation bundles); `publish.sh` verifies the local image before the 
 
 (The `-wolfi-ci` images verify with the CI public key instead; nothing is uploaded to the public Rekor log.)
 
+## Hetzner: `hetzner-valkey-wolfi`
+
+The release job in use lives in [Percona-Lab/jenkins-pipelines](https://github.com/Percona-Lab/jenkins-pipelines),
+branch `hetzner`, as `rel/jenkins/valkey-wolfi.{yml,groovy}`: the release job above in the Hetzner conventions (`CLOUD`
+choice, `lib@hetzner`, `#releases-ci`), without the S3 caches, and with a promotion to `percona` behind an approval:
+
+1. Build agent: `RELEASE=1 make all`, then `publish.sh perconalab -wolfi`, then `scan-published.sh` on the list
+   `publish.sh` wrote (`out/<series>/results/published-perconalab.tsv`): trivy on the pushed digests with the
+   series' VEX documents, at `TRIVY_SEVERITY` (default every severity). Any finding fails the build.
+2. Approval, holding no agent: `input` limited to `APPROVERS` (empty: anyone who can build the job), aborted after
+   `APPROVAL_HOURS`; the images then stay in `perconalab` only.
+3. `promote.sh <list> percona`: the same digests under the same `-wolfi` tags from `perconalab` to `percona` with
+   `oras copy -r` (signatures and SBOM attestations included), verified with cosign before and after. Nothing is
+   rebuilt, so what was scanned is what is released.
+
+It needs the release credentials of the table below (not the CI or AWS ones) and `hub.docker.com`.
+
 ## Setup
 
 1. **Agent**: an EC2 cloud template (spot) with the label `valkey-wolfi-x64` (each job's `AGENT_LABEL` parameter):

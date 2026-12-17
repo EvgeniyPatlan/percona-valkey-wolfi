@@ -7,7 +7,8 @@
 # `oras copy -r`, which keeps the digest and copies the referrers (the cosign signature and the SBOM attestation
 # bundles). Then, against the pushed digest: every pushed tag must resolve to it, `cosign verify` and
 # `cosign verify-attestation --type spdxjson` must pass with $COSIGN_PUB (also checked on the local image before
-# anything is pushed). Any failure stops the script.
+# anything is pushed). Any failure stops the script. Each image pushed and verified is added to
+# $RESULTS_DIR/published-<org>.tsv (image, repository, digest, tags; read by scan-published.sh and promote.sh).
 #
 # <org>    one of $ALLOWED_ORGS (default "percona perconalab")
 # <suffix> -wolfi, optionally followed by -<word> (e.g. -wolfi-ci): never empty, so the official tags are never written
@@ -37,25 +38,17 @@ images=("$@")
 ((${#images[@]})) || read -r -a images <<< "$(images_list)"
 for i in "${images[@]}"; do known_image "$i" || die "unknown image: $i"; done
 
+list=$results/published-$org.tsv
 if [[ ${DRY_RUN:-0} != 1 ]]; then
-  [[ -n ${COSIGN_PUB:-} && -r $COSIGN_PUB ]] || die "COSIGN_PUB must name the cosign public key (got '${COSIGN_PUB:-}')"
-  COSIGN_PUB=$(cd "$(dirname "$COSIGN_PUB")" && pwd)/$(basename "$COSIGN_PUB")
+  COSIGN_PUB=$(cosign_pub_abs)
+  mkdir -p "$results"
+  : > "$list"
 fi
 
 # Registry login, only inside the tool containers: a throwaway docker config outside the repo, removed on exit.
-cfg=$(mktemp -d)
+cfg=$(registry_login_dir "$dest")
 trap 'rm -rf "${cfg:?}"' EXIT
-chmod 700 "$cfg"
-if [[ -n ${DOCKER_USER:-} || -n ${DOCKER_PASS:-} ]]; then
-  [[ -n ${DOCKER_USER:-} && -n ${DOCKER_PASS:-} ]] || die "set both DOCKER_USER and DOCKER_PASS"
-  case $dest in docker.io | index.docker.io | registry-1.docker.io) key=https://index.docker.io/v1/ ;; *) key=$dest ;; esac
-  auth=$(printf '%s:%s' "$DOCKER_USER" "$DOCKER_PASS" | base64 | tr -d '\n')
-  (umask 077 && printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$key" "$auth" > "$cfg/config.json")
-  unset auth
-else
-  echo '{}' > "$cfg/config.json"
-fi
-run=(--user "$(id -u):$(id -g)" -e HOME=/tmp --network host -v "$cfg:/tmp/.docker:ro")
+TOOL_RUN=(--user "$(id -u):$(id -g)" -e HOME=/tmp --network host -v "$cfg:/tmp/.docker:ro")
 oras_http=(--from-plain-http)
 resolve_http=() cosign_http=()
 if [[ ${DEST_PLAIN_HTTP:-0} == 1 ]]; then
@@ -94,22 +87,14 @@ for i in "${images[@]}"; do
   log_info "$i: $src/$repo@$digest -> $target:{$(IFS=,; echo "${out[*]}")}"
   [[ ${DRY_RUN:-0} == 1 ]] && continue
 
-  cosign=(tool cosign "${run[@]}" -v "$COSIGN_PUB:/keys/cosign.pub:ro" --)
   # Nothing unsigned leaves the build host: the source must verify before the copy, the destination after it.
-  verify() { # <ref> <cosign flags...>
-    local ref=$1
-    shift
-    "${cosign[@]}" verify --key /keys/cosign.pub "$@" --insecure-ignore-tlog "$ref" > /dev/null ||
-      die "$ref: cosign verify failed"
-    "${cosign[@]}" verify-attestation --type spdxjson --key /keys/cosign.pub "$@" --insecure-ignore-tlog \
-      "$ref" > /dev/null || die "$ref: SBOM attestation does not verify"
-  }
-  verify "$src/$repo@$digest" --allow-http-registry
-  ci_tool oras "${run[@]}" -- copy -r "${oras_http[@]}" "$src/$repo@$digest" "$target:$(IFS=,; echo "${out[*]}")"
+  verify_signed "$src/$repo@$digest" --allow-http-registry
+  ci_tool oras "${TOOL_RUN[@]}" -- copy -r "${oras_http[@]}" "$src/$repo@$digest" "$target:$(IFS=,; echo "${out[*]}")"
   for t in "${out[@]}"; do
-    got=$(ci_tool oras "${run[@]}" -- resolve "${resolve_http[@]}" "$target:$t")
+    got=$(ci_tool oras "${TOOL_RUN[@]}" -- resolve "${resolve_http[@]}" "$target:$t")
     [[ $got == "$digest" ]] || die "$target:$t resolves to $got, expected $digest"
   done
-  verify "$target@$digest" "${cosign_http[@]}"
+  verify_signed "$target@$digest" "${cosign_http[@]}"
+  printf '%s\t%s\t%s\t%s\n' "$i" "$target" "$digest" "$(IFS=,; echo "${out[*]}")" >> "$list"
   log_info "$i: published and verified $target@$digest"
 done
