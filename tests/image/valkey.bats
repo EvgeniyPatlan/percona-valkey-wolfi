@@ -85,7 +85,8 @@ teardown() {
     n=$((n + 1))
     c=$(ps_run_d "info$n" "$img")
     vk_wait "$c"
-    vk_cli "$c" info server | tr -d '\r' | grep -E "^($fields):" | sed 's/^executable:.*\//executable:/'
+    vk_cli "$c" info server | tr -d '\r' | grep -E "^($fields):" | sed -e 's/^executable:.*\//executable:/' \
+      -e 's/^\(monotonic_clock:.*\) @ .*/\1/'   # the clock source only: the TSC rate is measured at each start
   done > "$BATS_TEST_TMPDIR/info"
   half=$(($(wc -l < "$BATS_TEST_TMPDIR/info") / 2))
   diff <(head -n "$half" "$BATS_TEST_TMPDIR/info") <(tail -n "$half" "$BATS_TEST_TMPDIR/info")
@@ -325,6 +326,8 @@ sentinel failover-timeout mymaster 10000"
   # a replica takes over its primary
   rep=$(vk_cli "${nodes[1]}" "${cli[@]}" cluster nodes | awk '$3 ~ /slave|replica/ {print $2}' | head -n1 | cut -d@ -f1)
   for i in 1 2 3 4 5 6; do [[ ${addrs[i-1]} == "$rep" ]] && rn=${nodes[i]}; done
+  # only once the replica's initial sync is done: a manual failover still waiting for it after 5 s is dropped silently
+  ps_wait 60 sh -c "${DOCKER:-docker} exec $rn valkey-cli ${cli[*]} info replication | grep -q '^master_link_status:up'"
   vk_cli "$rn" "${cli[@]}" cluster failover
   ps_wait 60 sh -c "${DOCKER:-docker} exec $rn valkey-cli ${cli[*]} role | head -n1 | grep -qx master"
   # move ten slots between two primaries
