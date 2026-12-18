@@ -89,12 +89,18 @@ modules() {
     vk_cli "$c" config set ldap.bind_dn_suffix ",dc=valkey,dc=io"
     # the user must exist in Valkey (its ACL rules); the password is LDAP's
     vk_cli "$c" acl setuser admin on '~*' '&*' +@all
-    run vk_cli "$c" --user admin --pass ldap-admin-pw --no-auth-warning ping
-    echo "$output"
-    [ "$output" = PONG ]
-    run vk_cli "$c" --user admin --pass wrong --no-auth-warning ping
-    [[ $output != PONG ]]
+    # the module connects to the server in the background after `config set ldap.servers`: wait for the first
+    # successful bind. ACL WHOAMI, not PING: valkey-cli reports a failed AUTH on stderr and still runs the command
+    # as the default user
+    ps_wait 30 ldap_whoami "$c" ldap-admin-pw
+    run ldap_whoami "$c" wrong
+    [ "$status" -ne 0 ]
   done
+}
+
+# ldap_whoami <container> <password>: 0 when AUTH as admin with <password> succeeds (the connection is admin's)
+ldap_whoami() {
+  [[ $(vk_cli "$1" --user admin --pass "$2" --no-auth-warning acl whoami 2> /dev/null) == admin ]]
 }
 
 @test "audit: the module writes the audit log it is configured for" {
