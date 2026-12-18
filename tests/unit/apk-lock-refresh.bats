@@ -81,12 +81,39 @@ assert a["contents"]["packages"][0] == b["contents"]["packages"][0]
 assert {k: v for k, v in a["contents"].items() if k != "packages"} == {k: v for k, v in b["contents"].items() if k != "packages"}'
 }
 
-@test "an unsigned local apk gets an empty signature" {
+@test "an unsigned local apk, a first member that is not a signature, or a corrupt apk fails cleanly" {
   mkapk repo/percona-valkey-9.9.1-r0.apk percona-valkey 9.9.1-r0 0
   run python3 -I "$S" lock.json out.json
-  [ "$status" -eq 0 ]
-  [ "$(field out.json percona-valkey signature)" = "" ]
-  [[ $(field out.json percona-valkey control) == "bytes=0-"* ]]
+  [ "$status" -ne 0 ]
+  [[ $output == *"not signed"* && $output != *Traceback* ]]
+  python3 -I -c '
+import gzip, sys
+b = open(sys.argv[1], "rb").read()
+open(sys.argv[1], "wb").write(gzip.compress(b"x" * 600, mtime=0) + b)' repo/percona-valkey-9.9.1-r0.apk
+  run python3 -I "$S" lock.json out.json
+  [ "$status" -ne 0 ]
+  [[ $output != *Traceback* ]]
+  printf 'garbage' > repo/percona-valkey-9.9.1-r0.apk
+  run python3 -I "$S" lock.json out.json
+  [ "$status" -ne 0 ]
+  [[ $output != *Traceback* ]]
+  [ ! -e out.json ]
+}
+
+@test "an arch mismatch, a lock entry without its fields, or a non-http url scheme fails cleanly" {
+  sed 's/"architecture":"x86_64",\("signature":{"range":"bytes=0-1"\)/"architecture":"aarch64",\1/' lock.json > a.json
+  grep -q aarch64 a.json
+  run python3 -I "$S" a.json out.json
+  [ "$status" -ne 0 ]
+  [[ $output == *"relock"* ]]
+  echo '{"contents":{"packages":[{"name":"percona-valkey","url":"repo/percona-valkey-9.9.1-r0.apk"}]}}' > m.json
+  run python3 -I "$S" m.json out.json
+  [ "$status" -ne 0 ]
+  [[ $output == *"percona-valkey"* && $output != *Traceback* ]]
+  sed 's|"url":"repo/|"url":"file:///x/repo/|' lock.json > f.json
+  run python3 -I "$S" f.json out.json
+  [ "$status" -ne 0 ]
+  [[ $output == *"file:///x/repo/"* && $output != *Traceback* ]]
 }
 
 @test "a version change, a missing apk or another package name fails: that needs a relock" {
