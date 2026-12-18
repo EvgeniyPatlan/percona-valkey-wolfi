@@ -460,6 +460,18 @@ mk_published() { # <org> <image...>: a published-<org>.tsv as publish.sh writes 
   [ "$status" -ne 0 ]
 }
 
+@test "preflight: a missing host tool fails, and the release lock-file check never passes on an empty image list" {
+  export DF_CMD="echo 500"
+  run "$ROOT/jenkins/scripts/preflight.sh" incremental
+  for t in make git curl python3; do [[ $output == *"OK    host tool $t"* ]]; done
+  MAKE_CMD=$BATS_TEST_TMPDIR/no-make run "$ROOT/jenkins/scripts/preflight.sh" release
+  [ "$status" -ne 0 ]
+  [[ $output == *"FAIL  host tool make"* ]]
+  [[ $output == *"FAIL  image list (make)"* ]]
+  run env MAKE_CMD="$BATS_TEST_TMPDIR/no-make" RELOCK=true "$ROOT/jenkins/scripts/preflight.sh" release
+  [[ $output != *"image list"* ]]
+}
+
 # --- the jobs -----------------------------------------------------------------------------------------------------
 
 @test "jobs: each JJB file points at its groovy file, no parameter is interpolated into a shell step" {
