@@ -158,13 +158,24 @@ mkgit_img() {
   mkgit_img "$g"
   sha=$(git -C "$g" rev-parse HEAD)
   touch "$g/series/9.1/images/new.apko.yaml.tmpl"
-  GIT_REPO="$g" run "$ROOT/scripts/apko-build.sh" percona-valkey
+  BUILD_GIT_DIR="$g" run "$ROOT/scripts/apko-build.sh" percona-valkey
   [ "$status" -eq 0 ]
   grep -q -- "org.opencontainers.image.revision:$sha-dirty" "$TMP/calls"
-  GIT_REPO="$g" RELEASE=1 run "$ROOT/scripts/apko-build.sh" percona-valkey
+  BUILD_GIT_DIR="$g" RELEASE=1 run "$ROOT/scripts/apko-build.sh" percona-valkey
   [ "$status" -eq 1 ]
-  GIT_REPO="$g" RELEASE=1 ALLOW_DIRTY=1 run "$ROOT/scripts/apko-build.sh" percona-valkey
+  BUILD_GIT_DIR="$g" RELEASE=1 ALLOW_DIRTY=1 run "$ROOT/scripts/apko-build.sh" percona-valkey
   [ "$status" -eq 0 ]
+}
+
+@test "revision annotation: the git dir is BUILD_GIT_DIR; a GIT_REPO URL (the Jenkins job parameter) is ignored" {
+  unset REPRO_GIT_COMMIT
+  g="$TMP/git"
+  mkgit_img "$g"
+  sha=$(git -C "$g" rev-parse HEAD)
+  BUILD_GIT_DIR="$g" GIT_REPO=https://github.com/example/percona-valkey-wolfi.git \
+    run "$ROOT/scripts/apko-build.sh" percona-valkey
+  [ "$status" -eq 0 ]
+  grep -q -- "org.opencontainers.image.revision:$sha " "$TMP/calls"
 }
 
 @test "revision annotation: last build-input commit; lock files and docs neither dirty it nor move it" {
@@ -178,7 +189,7 @@ mkgit_img() {
   git -C "$g" -c user.email=a@b -c user.name=a commit -q -m "chore: image lock files"
   touch "$g/series/9.1/images/percona-valkey-distroless.lock.json" "$g/docs/y.md"
   echo '{}' > "$TMP/img/percona-valkey.lock.json"   # RELEASE=1 needs a committed lock in IMAGES_DIR
-  GIT_REPO="$g" RELEASE=1 run "$ROOT/scripts/apko-build.sh" percona-valkey
+  BUILD_GIT_DIR="$g" RELEASE=1 run "$ROOT/scripts/apko-build.sh" percona-valkey
   [ "$status" -eq 0 ]
   grep -q -- "org.opencontainers.image.revision:$sha " "$TMP/calls"
 }

@@ -76,11 +76,12 @@ tool() {
 BUILD_INPUT_PATHS=("$SERIES_DIR/packages" "$SERIES_DIR/versions.yaml" scripts versions mk Makefile)
 
 # build_commit [extra-pathspec...]: the commit to record in a build (melange --git-commit, image revision): the last
-# commit that touched BUILD_INPUT_PATHS (plus the extra pathspecs) in GIT_REPO (default .). Uncommitted changes under
-# those paths give <sha>-dirty with a warning; RELEASE=1 refuses that unless ALLOW_DIRTY=1. REPRO_GIT_COMMIT
+# commit that touched BUILD_INPUT_PATHS (plus the extra pathspecs) in BUILD_GIT_DIR (default .; not GIT_REPO: the
+# Jenkins jobs export that parameter as the repository URL). Uncommitted changes under those paths give <sha>-dirty
+# with a warning; RELEASE=1 refuses that unless ALLOW_DIRTY=1. REPRO_GIT_COMMIT
 # overrides detection (iteration only). Prints the value; returns 1 on error.
 build_commit() {
-  local gr=${GIT_REPO:-.} c
+  local gr=${BUILD_GIT_DIR:-.} c
   local -a paths=("${BUILD_INPUT_PATHS[@]}" "$@")
   if [[ -n ${REPRO_GIT_COMMIT:-} ]]; then
     printf '%s\n' "$REPRO_GIT_COMMIT"
