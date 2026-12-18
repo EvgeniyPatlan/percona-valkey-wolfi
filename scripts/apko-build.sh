@@ -3,7 +3,10 @@
 # Assembles image <name> (images/<name>.apko.yaml.tmpl) from the local signed apk repo with apko:
 #   1. render the template with the version file -> out/rendered/images/<name>.apko.yaml
 #   2. lock: images/<name>.lock.json pins every package (url + checksum). An existing lock file is used as is
-#      (commit it); it is (re)generated only when missing or with RELOCK=1.
+#      (commit it); it is (re)generated only when missing or with RELOCK=1. The build uses a copy,
+#      out/locks/<name>.lock.json (RUN_LOCK_DIR), in which the entries of our own packages (the local apk repo) are
+#      recomputed from the apks of this run: their .PKGINFO records the build-input commit, so a commit to the
+#      build scripts changes their checksums but not their contents. Name and version must still match the lock.
 #   3. apko build -> out/images/<name>/image.tar (docker load) + SBOMs out/images/<name>/sbom-*.spdx.json
 #   4. apko publish -> $REGISTRY (default localhost:5003) with the tags below; the index digest is written to
 #      out/results/<name>.digest (compare runs with `scripts/verify-repro.sh images`).
@@ -62,6 +65,8 @@ rel() { if [[ $1 == "$PWD"/* ]]; then printf '%s\n' "${1#"$PWD"/}"; else printf 
 images_dir=$(rel "${IMAGES_DIR:-$SERIES_DIR/images}")
 tmpl=$images_dir/$name.apko.yaml.tmpl
 lock=$images_dir/$name.lock.json
+# the lock the build uses: the committed one with the entries of our own packages refreshed (lib/apk-lock-refresh.py)
+run_lock=$(rel "${RUN_LOCK_DIR:-$OUT/locks}")/$name.lock.json
 rendered=$(rel "${RENDER_DIR:-$OUT/rendered/images}")/$name.apko.yaml
 out=$(rel "${OUT_IMAGES:-$OUT/images}")/$name
 results=$(rel "${RESULTS_DIR:-$OUT/results}")
@@ -93,12 +98,12 @@ if [[ -n ${BUILD_ID:-} ]]; then
 fi
 
 "$here/render.sh" "$tmpl" "$version_file" "$rendered"
-mkdir -p "$out" "$results" "$cache"
+mkdir -p "$out" "$results" "$cache" "$(dirname "$run_lock")"
 
 # Paths outside $PWD are mounted at the same path. apko runs as the calling user (it needs no privileges:
 # file owners in the layers come from the apks and the config, not from the host).
 mounts=()
-for p in "$images_dir" "$rendered" "$out" "$results" "$apk_repo" "$cache" "$APK_PUBKEY"; do
+for p in "$images_dir" "$rendered" "$out" "$results" "$apk_repo" "$cache" "$APK_PUBKEY" "$run_lock"; do
   if [[ $p == /* && $p != "$PWD"/* ]]; then
     if [[ -d $p ]]; then mounts+=(-v "$p:$p"); else mounts+=(-v "$(dirname "$p"):$(dirname "$p")"); fi
   fi
@@ -116,12 +121,15 @@ if [[ ! -f $lock || ${RELOCK:-} == 1 ]]; then
   run_apko -- lock "$rendered" "${common[@]}" --output "$lock"
 fi
 [[ -s $lock ]] || die "lock file missing or empty: $lock"
+# Our own packages are rebuilt in every run and their .PKGINFO records the build-input commit, so their committed
+# checksums go stale with any commit to the build scripts; the Wolfi packages stay pinned as committed.
+python3 -I "$here/lib/apk-lock-refresh.py" "$lock" "$run_lock" || die "cannot refresh $lock"
 if [[ -n $forbid ]]; then
-  bad=$(grep -oE "\"name\": *\"($forbid)\"" "$lock" | sed -E 's/.*"([^"]+)"$/\1/' | sort -u | tr '\n' ' ' || true)
+  bad=$(grep -oE "\"name\": *\"($forbid)\"" "$run_lock" | sed -E 's/.*"([^"]+)"$/\1/' | sort -u | tr '\n' ' ' || true)
   [[ -z $bad ]] || die "$name must not contain: $bad(see $lock; a runtime dependency pulls it in)"
 fi
 
-img_args=("${common[@]}" --lockfile "$lock" --sbom-path "$out" --build-date "$build_date" --vcs=false
+img_args=("${common[@]}" --lockfile "$run_lock" --sbom-path "$out" --build-date "$build_date" --vcs=false
   --annotations "org.opencontainers.image.revision:$commit")
 
 log_info "building $name (SOURCE_DATE_EPOCH=$epoch, revision $commit)"

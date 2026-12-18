@@ -39,7 +39,7 @@ exit "\${STUB_RC:-0}"
 STUB
   chmod +x "$TMP/docker"
   export DOCKER="$TMP/docker" IMAGES_DIR="$TMP/img" RENDER_DIR="$TMP/rendered" OUT_IMAGES="$TMP/out-images"
-  export RESULTS_DIR="$TMP/results" KEY_DIR="$TMP/kd" APK_PUBKEY="$TMP/kd/valkey-wolfi-dev.rsa.pub" APK_REPO="$TMP/repo"
+  export RUN_LOCK_DIR="$TMP/run-locks" RESULTS_DIR="$TMP/results" KEY_DIR="$TMP/kd" APK_PUBKEY="$TMP/kd/valkey-wolfi-dev.rsa.pub" APK_REPO="$TMP/repo"
   export REPRO_GIT_COMMIT=0123456789abcdef0123456789abcdef01234567
   mkdir -p "$TMP/repo/x86_64"
 }
@@ -54,7 +54,7 @@ STUB
   for verb in build publish; do
     line=$(grep -E -- " $verb " "$TMP/calls")
     [[ $line == *"--arch x86_64"* ]]
-    [[ $line == *"--lockfile $lock"* ]]
+    [[ $line == *"--lockfile $TMP/run-locks/percona-valkey.lock.json"* ]]
     [[ $line == *"--repository-append $TMP/repo"* ]]
     [[ $line == *"--keyring-append $APK_PUBKEY"* ]]
     [[ $line == *"--sbom-path $TMP/out-images/percona-valkey"* ]]
@@ -94,6 +94,34 @@ STUB
   [ "$status" -eq 0 ]
   grep -E -- ' lock ' "$TMP/calls"
   run grep -q keep "$TMP/img/percona-valkey.lock.json"; [ "$status" -ne 0 ]
+}
+
+@test "own packages: build and publish use a copy of the lock with their entries refreshed from the built apks" {
+  # a committed lock whose entry for the locally built package is stale (an older build-input commit)
+  python3 -I - "$TMP/repo/x86_64/percona-valkey-9.9.1-r0.apk" << 'EOF2'
+import gzip, io, sys, tarfile
+def member(n, data):
+    b = io.BytesIO()
+    with tarfile.open(fileobj=b, mode="w") as t:
+        i = tarfile.TarInfo(n); i.size = len(data); t.addfile(i, io.BytesIO(data))
+    return gzip.compress(b.getvalue(), mtime=0)
+open(sys.argv[1], "wb").write(member(".SIGN.RSA.k.rsa.pub", b"s") +
+    member(".PKGINFO", b"pkgname = percona-valkey\npkgver = 9.9.1-r0\narch = x86_64\n") + member("x", b"d"))
+EOF2
+  cat > "$TMP/img/percona-valkey.lock.json" << EOF2
+{"contents":{"packages":[{"name":"percona-valkey","url":"$TMP/repo/x86_64/percona-valkey-9.9.1-r0.apk","version":"9.9.1-r0","architecture":"x86_64","signature":{"range":"bytes=0-1","checksum":"sha1-AA=="},"control":{"range":"bytes=2-3","checksum":"sha1-AA=="},"data":{"range":"bytes=4-5","checksum":"sha256-AA=="},"checksum":"Q1stale"}]}}
+EOF2
+  cp "$TMP/img/percona-valkey.lock.json" "$TMP/committed"
+  run "$ROOT/scripts/apko-build.sh" percona-valkey
+  [ "$status" -eq 0 ]
+  cmp "$TMP/img/percona-valkey.lock.json" "$TMP/committed"
+  grep -q '"checksum": "Q1' "$TMP/run-locks/percona-valkey.lock.json"
+  run grep -q Q1stale "$TMP/run-locks/percona-valkey.lock.json"; [ "$status" -ne 0 ]
+  # a version the lock does not have is not refreshed: relock
+  sed -i 's/"version":"9.9.1-r0"/"version":"9.9.0-r0"/' "$TMP/img/percona-valkey.lock.json"
+  run "$ROOT/scripts/apko-build.sh" percona-valkey
+  [ "$status" -ne 0 ]
+  [[ $output == *"relock"* ]]
 }
 
 @test "--no-publish builds the tarball only and writes no digest" {
