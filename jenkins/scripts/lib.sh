@@ -18,6 +18,17 @@ image_repo() {
   esac
 }
 
+# hub_repo <image>: the Docker Hub repository of an image, in every org (perconalab, percona): the existing valkey and
+# valkey-bundle repositories, where the -wolfi suffix keeps our tags apart from the official ones. The distroless
+# image shares valkey, told apart by its -distroless tags.
+hub_repo() {
+  case $1 in
+    percona-valkey | percona-valkey-distroless) echo valkey ;;
+    percona-valkey-bundle) echo valkey-bundle ;;
+    *) die "no Docker Hub repository for image $1" ;;
+  esac
+}
+
 # known_image <image>: 0 if the image is in IMAGES.
 known_image() {
   local i
@@ -77,15 +88,15 @@ verify_signed() {
 
 # read_published <list>: check every line of a published list (publish.sh, promote.sh) and print it back;
 # dies on a missing file, an empty list or a bad line. Line: <image> TAB <registry>/<org>/<repo> TAB <digest> TAB
-# <tag>[,<tag>...], the repository being the image's own (image_repo); every line in the same registry. A last line
-# without a newline counts like any other.
+# <tag>[,<tag>...], the repository being the image's Docker Hub one (hub_repo); every line in the same registry.
+# A last line without a newline counts like any other.
 read_published() {
   local list=$1 image repo digest tags n=0 registry=''
   [[ -s $list ]] || die "no published list $list (or it is empty)"
   while IFS=$'\t' read -r image repo digest tags || [[ -n $image ]]; do
     n=$((n + 1))
     known_image "$image" || die "$list:$n: unknown image '$image'"
-    [[ $repo =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z0-9]+/[a-z0-9-]+$ && ${repo##*/} == "$(image_repo "$image")" ]] ||
+    [[ $repo =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]+)?/[a-z0-9]+/[a-z0-9-]+$ && ${repo##*/} == "$(hub_repo "$image")" ]] ||
       die "$list:$n: bad repository '$repo' for $image"
     [[ -z $registry || ${repo%%/*} == "$registry" ]] || die "$list:$n: $repo is not in $registry: one registry per list"
     registry=${repo%%/*}
