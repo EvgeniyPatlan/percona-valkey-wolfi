@@ -198,7 +198,7 @@ mkgit() {
   echo a > "$TMP/gr/series/9.1/packages/p"
   git -C "$TMP/gr" add series/9.1/packages/p
   git -C "$TMP/gr" -c user.name=t -c user.email=t@t commit -q -m inputs
-  export GIT_REPO="$TMP/gr"
+  export BUILD_GIT_DIR="$TMP/gr"
 }
 
 @test "recorded build config excludes ccache env and records the build-input commit" {
@@ -239,7 +239,7 @@ mkgit() {
   mkdir -p "$TMP/g2"
   git -C "$TMP/g2" init -q
   git -C "$TMP/g2" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
-  GIT_REPO="$TMP/g2" run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
+  BUILD_GIT_DIR="$TMP/g2" run "$ROOT/scripts/melange-build.sh" "${ARGS[@]}"
   [ "$status" -ne 0 ]
   [[ "$output" == *REPRO_GIT_COMMIT* ]]
 }
