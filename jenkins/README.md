@@ -13,12 +13,18 @@ unchanged except for the SCM URL. The jobs only drive the repo's own `make` targ
 The newest series (`image_latest: "true"` in its `versions.yaml`, now 9.2) also publishes `latest-wolfi` and
 `latest-distroless-wolfi` (`latest-wolfi-ci` from the incremental job); 9.1 does not move them.
 
+`<repo>` is one of the existing Docker Hub repositories (`hub_repo` in `jenkins/scripts/lib.sh`): `valkey` for the
+server and the distroless image (told apart by its `-distroless` tags), `valkey-bundle` for the bundle; the same names
+in `perconalab` and `percona`. The images are built and tested under their local names (`percona-valkey`,
+`percona-valkey-bundle` in the build registry). The VEX documents name each image both ways, as grype (the CVE gate,
+on the local image) and trivy (`scan-published.sh`, on the pushed one) each match the repository they scan.
+
 Every published tag ends in `-wolfi` (`publish.sh` refuses any other suffix), so the official images' tags are never
 written. Images keep their digest on the way to Docker Hub (`oras copy -r` copies the image with its cosign signature
 and SBOM attestation bundles); `publish.sh` verifies the local image before the copy and the pushed one after it:
 
-    cosign verify --key keys/cosign.pub --insecure-ignore-tlog docker.io/percona/percona-valkey:9.1.3-wolfi
-    cosign verify-attestation --type spdxjson --key keys/cosign.pub --insecure-ignore-tlog docker.io/percona/percona-valkey:9.1.3-wolfi
+    cosign verify --key keys/cosign.pub --insecure-ignore-tlog docker.io/percona/valkey:9.1.3-wolfi
+    cosign verify-attestation --type spdxjson --key keys/cosign.pub --insecure-ignore-tlog docker.io/percona/valkey:9.1.3-wolfi
 
 (The `-wolfi-ci` images verify with the CI public key instead; nothing is uploaded to the public Rekor log.)
 

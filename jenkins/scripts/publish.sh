@@ -3,7 +3,8 @@
 #
 # For each image (default: all of mk/images.mk IMAGES): the index digest of $OUT/results/<image>.digest ($OUT is
 # out/<series>, SERIES chooses the series) and every tag
-# the local registry gives that digest; each tag is pushed as <tag><suffix> to $DEST_REGISTRY/<org>/<repo> with
+# the local registry gives that digest; each tag is pushed as <tag><suffix> to $DEST_REGISTRY/<org>/<hub repo> (hub_repo
+# in lib.sh: valkey or valkey-bundle, the existing repositories) with
 # `oras copy -r`, which keeps the digest and copies the referrers (the cosign signature and the SBOM attestation
 # bundles). Then, against the pushed digest: every pushed tag must resolve to it, `cosign verify` and
 # `cosign verify-attestation --type spdxjson` must pass with $COSIGN_PUB (also checked on the local image before
@@ -83,7 +84,7 @@ for i in "${images[@]}"; do
   ((${#tags[@]})) || die "$i: no tag in $src/$repo points at $digest"
   out=()
   for t in "${tags[@]}"; do out+=("$t$suffix"); done
-  target=$dest/$org/$repo
+  target=$dest/$org/$(hub_repo "$i")
   log_info "$i: $src/$repo@$digest -> $target:{$(IFS=,; echo "${out[*]}")}"
   [[ ${DRY_RUN:-0} == 1 ]] && continue
 

@@ -103,13 +103,13 @@ S
   run "$ROOT/jenkins/scripts/publish.sh" percona -wolfi percona-valkey-bundle
   [ "$status" -eq 0 ]
   copy=$(grep -n ' copy -r ' "$DOCKER_LOG")
-  [[ $copy == *"localhost:5003/percona-valkey-bundle@$DIGEST docker.io/percona/percona-valkey-bundle:9.1-wolfi,9.1.3-wolfi"* ]]
+  [[ $copy == *"localhost:5003/percona-valkey-bundle@$DIGEST docker.io/percona/valkey-bundle:9.1-wolfi,9.1.3-wolfi"* ]]
   [[ $copy != *old* && $copy != *sha256-b* ]]
   first_verify=$(grep -n ' verify --key' "$DOCKER_LOG" | head -n1)
   [[ $first_verify == *"localhost:5003/percona-valkey-bundle@$DIGEST"* ]]
   [ "${first_verify%%:*}" -lt "${copy%%:*}" ]
-  grep -q " resolve docker.io/percona/percona-valkey-bundle:9.1-wolfi" "$DOCKER_LOG"
-  grep -q " verify-attestation --type spdxjson .*docker.io/percona/percona-valkey-bundle@$DIGEST" "$DOCKER_LOG"
+  grep -q " resolve docker.io/percona/valkey-bundle:9.1-wolfi" "$DOCKER_LOG"
+  grep -q " verify-attestation --type spdxjson .*docker.io/percona/valkey-bundle@$DIGEST" "$DOCKER_LOG"
 }
 
 @test "publish: nothing is pushed when the local image does not verify" {
@@ -145,7 +145,7 @@ S
   mk_results percona-valkey-bundle
   DRY_RUN=1 run "$ROOT/jenkins/scripts/publish.sh" perconalab -wolfi percona-valkey-bundle
   [ "$status" -eq 0 ]
-  [[ $output == *"docker.io/perconalab/percona-valkey-bundle:{9.1-wolfi,9.1.3-wolfi}"* ]]
+  [[ $output == *"docker.io/perconalab/valkey-bundle:{9.1-wolfi,9.1.3-wolfi}"* ]]
   [ ! -s "$DOCKER_LOG" ]
 }
 
@@ -153,11 +153,24 @@ S
   mk_results percona-valkey-bundle percona-valkey
   run "$ROOT/jenkins/scripts/publish.sh" perconalab -wolfi percona-valkey-bundle percona-valkey
   [ "$status" -eq 0 ]
-  printf -v want 'percona-valkey-bundle\tdocker.io/perconalab/percona-valkey-bundle\t%s\t9.1-wolfi,9.1.3-wolfi\npercona-valkey\tdocker.io/perconalab/percona-valkey\t%s\t9.1-wolfi,9.1.3-wolfi' "$DIGEST" "$DIGEST"
+  printf -v want 'percona-valkey-bundle\tdocker.io/perconalab/valkey-bundle\t%s\t9.1-wolfi,9.1.3-wolfi\npercona-valkey\tdocker.io/perconalab/valkey\t%s\t9.1-wolfi,9.1.3-wolfi' "$DIGEST" "$DIGEST"
   [ "$(cat "$RESULTS_DIR/published-perconalab.tsv")" = "$want" ]
   rm "$RESULTS_DIR/published-perconalab.tsv"
   DRY_RUN=1 run "$ROOT/jenkins/scripts/publish.sh" perconalab -wolfi percona-valkey-bundle
   [ ! -e "$RESULTS_DIR/published-perconalab.tsv" ]
+}
+
+@test "publish: the distroless image goes from the local percona-valkey to the same Docker Hub valkey as the server" {
+  mk_results percona-valkey percona-valkey-distroless
+  run "$ROOT/jenkins/scripts/publish.sh" perconalab -wolfi percona-valkey percona-valkey-distroless
+  [ "$status" -eq 0 ]
+  [ "$(grep -c " copy -r .*localhost:5003/percona-valkey@$DIGEST docker.io/perconalab/valkey:" "$DOCKER_LOG")" -eq 2 ]
+  printf -v want 'percona-valkey\tdocker.io/perconalab/valkey\t%s\t9.1-wolfi,9.1.3-wolfi\npercona-valkey-distroless\tdocker.io/perconalab/valkey\t%s\t9.1-wolfi,9.1.3-wolfi' "$DIGEST" "$DIGEST"
+  [ "$(cat "$RESULTS_DIR/published-perconalab.tsv")" = "$want" ]
+  # the list is accepted downstream, both lines in the one repository
+  run "$ROOT/jenkins/scripts/scan-published.sh" "$RESULTS_DIR/published-perconalab.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c " image .* docker.io/perconalab/valkey@$DIGEST" "$DOCKER_LOG")" -eq 2 ]
 }
 
 # --- scan-published.sh / promote.sh -------------------------------------------------------------------------------
@@ -170,7 +183,7 @@ mk_published() { # <org> <image...>: a published-<org>.tsv as publish.sh writes 
   TSV=$RESULTS_DIR/published-$org.tsv
   : > "$TSV"
   for i in "$@"; do
-    printf '%s\tdocker.io/%s/%s\t%s\t9.1-wolfi,9.1.3-wolfi\n' "$i" "$org" "$(cd "$ROOT" && . scripts/lib/common.sh && . jenkins/scripts/lib.sh && image_repo "$i")" "$DIGEST" >> "$TSV"
+    printf '%s\tdocker.io/%s/%s\t%s\t9.1-wolfi,9.1.3-wolfi\n' "$i" "$org" "$(cd "$ROOT" && . scripts/lib/common.sh && . jenkins/scripts/lib.sh && hub_repo "$i")" "$DIGEST" >> "$TSV"
   done
 }
 
@@ -183,22 +196,22 @@ mk_published() { # <org> <image...>: a published-<org>.tsv as publish.sh writes 
   [[ $line == *"--severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --exit-code 1"* ]]
   [[ $line == *"--vex $ROOT/series/9.1/vex/percona-valkey-distroless.openvex.json"* ]]
   [[ $line == *"--ignorefile "* ]]
-  [[ $line == *" docker.io/perconalab/percona-valkey@$DIGEST" ]]
+  [[ $line == *" docker.io/perconalab/valkey@$DIGEST" ]]
   TRIVY_SEVERITY=HIGH,CRITICAL run "$ROOT/jenkins/scripts/scan-published.sh" "$TSV"
   grep ' image ' "$DOCKER_LOG" | tail -n1 | grep -q -- '--severity HIGH,CRITICAL '
 }
 
 @test "scan-published: a finding fails the scan, every image is still scanned" {
   mk_published perconalab percona-valkey percona-valkey-bundle
-  FAIL_ON="percona-valkey@" run "$ROOT/jenkins/scripts/scan-published.sh" "$TSV"
+  FAIL_ON="/valkey@" run "$ROOT/jenkins/scripts/scan-published.sh" "$TSV"
   [ "$status" -ne 0 ]
   [[ $output == *"percona-valkey: CVE findings"* ]]
-  grep -q "percona-valkey-bundle@$DIGEST" "$DOCKER_LOG"
+  grep -q "/valkey-bundle@$DIGEST" "$DOCKER_LOG"
 }
 
 @test "scan-published: refuses a malformed list and a bad severity" {
   mk_published perconalab percona-valkey
-  printf 'percona-valkey\tdocker.io/perconalab/percona-valkey\tsha256:nope\t9.1-wolfi\n' > "$TSV"
+  printf 'percona-valkey\tdocker.io/perconalab/valkey\tsha256:nope\t9.1-wolfi\n' > "$TSV"
   run "$ROOT/jenkins/scripts/scan-published.sh" "$TSV"
   [ "$status" -ne 0 ]
   mk_published perconalab percona-valkey
@@ -209,6 +222,19 @@ mk_published() { # <org> <image...>: a published-<org>.tsv as publish.sh writes 
   [ ! -s "$DOCKER_LOG" ]
 }
 
+@test "hub_repo: the images go to the existing Docker Hub repositories valkey and valkey-bundle" {
+  hub() { (cd "$ROOT" && . scripts/lib/common.sh && . jenkins/scripts/lib.sh && hub_repo "$1"); }
+  [ "$(hub percona-valkey)" = valkey ]
+  [ "$(hub percona-valkey-distroless)" = valkey ]
+  [ "$(hub percona-valkey-bundle)" = valkey-bundle ]
+  # a list naming the local repository (the old Docker Hub name) is refused
+  mk_published perconalab percona-valkey
+  printf 'percona-valkey\tdocker.io/perconalab/percona-valkey\t%s\t9.1-wolfi\n' "$DIGEST" > "$TSV"
+  run "$ROOT/jenkins/scripts/scan-published.sh" "$TSV"
+  [ "$status" -ne 0 ]
+  [[ $output == *"bad repository"* ]]
+}
+
 @test "promote: verify the source, copy the same digest under the same tags, resolve, verify the target" {
   mk_published perconalab percona-valkey-bundle
   export COSIGN_PUB=$BATS_TEST_TMPDIR/cosign.pub
@@ -216,14 +242,14 @@ mk_published() { # <org> <image...>: a published-<org>.tsv as publish.sh writes 
   run "$ROOT/jenkins/scripts/promote.sh" "$TSV" percona
   [ "$status" -eq 0 ]
   copy=$(grep -n ' copy -r ' "$DOCKER_LOG")
-  [[ $copy == *" docker.io/perconalab/percona-valkey-bundle@$DIGEST docker.io/percona/percona-valkey-bundle:9.1-wolfi,9.1.3-wolfi"* ]]
+  [[ $copy == *" docker.io/perconalab/valkey-bundle@$DIGEST docker.io/percona/valkey-bundle:9.1-wolfi,9.1.3-wolfi"* ]]
   [[ $copy != *plain-http* ]]
   first_verify=$(grep -n ' verify --key' "$DOCKER_LOG" | head -n1)
-  [[ $first_verify == *"docker.io/perconalab/percona-valkey-bundle@$DIGEST"* ]]
+  [[ $first_verify == *"docker.io/perconalab/valkey-bundle@$DIGEST"* ]]
   [ "${first_verify%%:*}" -lt "${copy%%:*}" ]
-  grep -q " resolve docker.io/percona/percona-valkey-bundle:9.1.3-wolfi" "$DOCKER_LOG"
-  grep -q " verify-attestation --type spdxjson .*docker.io/percona/percona-valkey-bundle@$DIGEST" "$DOCKER_LOG"
-  printf -v want 'percona-valkey-bundle\tdocker.io/percona/percona-valkey-bundle\t%s\t9.1-wolfi,9.1.3-wolfi' "$DIGEST"
+  grep -q " resolve docker.io/percona/valkey-bundle:9.1.3-wolfi" "$DOCKER_LOG"
+  grep -q " verify-attestation --type spdxjson .*docker.io/percona/valkey-bundle@$DIGEST" "$DOCKER_LOG"
+  printf -v want 'percona-valkey-bundle\tdocker.io/percona/valkey-bundle\t%s\t9.1-wolfi,9.1.3-wolfi' "$DIGEST"
   [ "$(cat "$RESULTS_DIR/published-percona.tsv")" = "$want" ]
 }
 
@@ -249,7 +275,7 @@ mk_published() { # <org> <image...>: a published-<org>.tsv as publish.sh writes 
   [[ $output == *"not one of"* ]]
   run "$ROOT/jenkins/scripts/promote.sh" "$TSV" perconalab
   [ "$status" -ne 0 ]
-  printf 'percona-valkey\tdocker.io/perconalab/percona-valkey\t%s\t9.1,9.1.3-wolfi\n' "$DIGEST" > "$TSV"
+  printf 'percona-valkey\tdocker.io/perconalab/valkey\t%s\t9.1,9.1.3-wolfi\n' "$DIGEST" > "$TSV"
   run "$ROOT/jenkins/scripts/promote.sh" "$TSV" percona
   [ "$status" -ne 0 ]
   [[ $output == *"-wolfi"* ]]
@@ -276,7 +302,7 @@ mk_published() { # <org> <image...>: a published-<org>.tsv as publish.sh writes 
   printf '%s' "$(cat "$TSV")" > "$TSV.nonl" && mv "$TSV.nonl" "$TSV"
   run "$ROOT/jenkins/scripts/scan-published.sh" "$TSV"
   [ "$status" -eq 0 ]
-  grep -q "percona-valkey-bundle@$DIGEST" "$DOCKER_LOG"
+  grep -q "/valkey-bundle@$DIGEST" "$DOCKER_LOG"
   mk_published perconalab percona-valkey percona-valkey-bundle
   sed -i '2s|docker.io/|ghcr.io/|' "$TSV"
   : > "$DOCKER_LOG"
@@ -293,7 +319,7 @@ mk_published() { # <org> <image...>: a published-<org>.tsv as publish.sh writes 
   mk_published perconalab percona-valkey percona-valkey-bundle
   export COSIGN_PUB=$BATS_TEST_TMPDIR/cosign.pub
   echo PUB > "$COSIGN_PUB"
-  FAIL_ON="docker.io/perconalab/percona-valkey-bundle@" run "$ROOT/jenkins/scripts/promote.sh" "$TSV" percona
+  FAIL_ON="docker.io/perconalab/valkey-bundle@" run "$ROOT/jenkins/scripts/promote.sh" "$TSV" percona
   [ "$status" -ne 0 ]
   run grep -q ' copy -r ' "$DOCKER_LOG"
   [ "$status" -ne 0 ]
