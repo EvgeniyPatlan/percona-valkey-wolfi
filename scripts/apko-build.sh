@@ -7,6 +7,7 @@
 #      out/locks/<name>.lock.json (RUN_LOCK_DIR), in which the entries of our own packages (the local apk repo) are
 #      recomputed from the apks of this run: their .PKGINFO records the build-input commit, so a commit to the
 #      build scripts changes their checksums but not their contents. Name and version must still match the lock.
+#      A changed dependency of our packages (depends in a melange recipe) is not seen this way: relock after one.
 #   3. apko build -> out/images/<name>/image.tar (docker load) + SBOMs out/images/<name>/sbom-*.spdx.json
 #   4. apko publish -> $REGISTRY (default localhost:5003) with the tags below; the index digest is written to
 #      out/results/<name>.digest (compare runs with `scripts/verify-repro.sh images`).
