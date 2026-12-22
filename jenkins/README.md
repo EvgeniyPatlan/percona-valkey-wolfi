@@ -71,7 +71,9 @@ going stale behind their lock files:
 3. That build re-resolves the lock files. When a package version moved, `relock-pr.sh push` commits the lock files
    to branch `auto/relock-<series>-<stamp>` and tag `relock-<series>-<stamp>`, opens a PR into `main` listing the
    package versions that moved, and the build queues a release build of the tag: build, gates, push to
-   `perconalab`, trivy, then the approval before `percona` as usual. The rebuilt images keep their version tags
+   `perconalab`, trivy, then `verify-relock.sh perconalab <series>` (the watch on the new images: any finding whose
+   fixed Wolfi package is in the index fails the build, named with its package and versions, so only a relock that
+   removed its findings reaches the approval), then the approval before `percona` as usual. The rebuilt images keep their version tags
    (`9.2.2-wolfi` moves to the new digest). When no package version moved, nothing is pushed and Slack says so; if
    the PR cannot be opened, the branch and tag are deleted again.
 
