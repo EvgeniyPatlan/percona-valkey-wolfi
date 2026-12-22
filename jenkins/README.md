@@ -68,25 +68,48 @@ going stale behind their lock files:
 2. For a series with a relock finding, unless `relock-pr.sh open` finds an automatic relock PR of that series open
    (from a branch of this repository; a fork's branch of the same name does not count), it starts
    `hetzner-valkey-wolfi` with `AUTO_RELOCK`.
-3. That build re-resolves the lock files. When a package version moved, `relock-pr.sh push` commits the lock files
-   to branch `auto/relock-<series>-<stamp>` and tag `relock-<series>-<stamp>`, opens a PR into `main` listing the
-   package versions that moved, and the build queues a release build of the tag: build, gates, push to
-   `perconalab`, trivy, then `verify-relock.sh perconalab <series>` (the watch on the new images: any finding whose
-   fixed Wolfi package is in the index fails the build, named with its package and versions, so only a relock that
-   removed its findings reaches the approval), then the approval before `percona` as usual. The check reads the
-   Wolfi index of that moment: when Wolfi published another fix after the relock, it fails too; the next day's watch
-   then starts the next relock. The rebuilt images keep their version tags
-   (`9.2.2-wolfi` moves to the new digest). When no package version moved, nothing is pushed and Slack says so; if
-   the PR cannot be opened, the branch and tag are deleted again.
+3. That build re-resolves the lock files. When a package version moved, `relock-handoff.sh create` hands them over:
+   Jenkins has no GitHub credentials, so the relock commit (only the changed lock files; fixed author, date and
+   message, so it gets the same hash wherever it is made) goes as the OCI artifact
+   `perconalab/valkey:relock-<series>-<stamp>-locks`: `relock.json` (series, stamp, base and relock commit, message,
+   sha256 of each file), `relock.bundle` (its cosign signature with the release key) and the changed lock files. These
+   tags live in `perconalab` only; nothing promotes them to `percona`. The build then queues a release build of the
+   base commit with `RELOCK_ARTIFACT` set to the artifact by digest: `relock-handoff.sh apply` verifies the signature
+   with `keys/cosign.pub` of the checkout, checks every field and file, and checks out the relock commit (the hash
+   must be the recorded one); then build, gates, push to `perconalab`, trivy, then `verify-relock.sh perconalab
+   <series>` (the watch on the new images: any finding whose fixed Wolfi package is in the index fails the build,
+   named with its package and versions, so only a relock that removed its findings reaches the approval), then the
+   approval before `percona` as usual. The check reads the Wolfi index of that moment: when Wolfi published another
+   fix after the relock, it fails too; the next day's watch then starts the next relock. The rebuilt images keep
+   their version tags (`9.2.2-wolfi` moves to the new digest). When no package version moved, nothing is pushed and
+   Slack says so.
+4. The GitHub Action `.github/workflows/relock-pr.yaml` (hourly, or by hand), with its own `GITHUB_TOKEN` like the
+   other Percona-Lab repositories' automation: `relock-handoff.sh pr` takes every `relock-*-locks` tag whose git tag
+   `relock-<series>-<stamp>` is not on GitHub yet, checks that its base is on `main`, applies it like the release
+   build (so the PR's commit is the very one that was built), pushes branch `auto/relock-<series>-<stamp>` and tag
+   `relock-<series>-<stamp>` (the tag marks the artifact done) and opens a PR into `main` listing the package
+   versions that moved. Before anything is pulled, the artifact's OCI manifest must show the relock type and a few
+   small, plainly named files; the pull is by that manifest's digest. The tag goes last, after the PR (if the PR
+   cannot be opened, the branch is deleted again; a PR this repository's branch already has, of the same commit, is
+   completed with the tag; a fork's PR from a branch of that name does not count). At most 5 artifacts a run
+   (`RELOCK_MAX_PER_RUN`). An artifact that fails its checks for good (type,
+   signature, files, a base not on `main`) gets the git tag `relock-<series>-<stamp>-rejected` and is not tried
+   again, so the next watch can start a new relock; one that cannot be read now (registry, a tool container that
+   cannot run) is retried the next hour. Either
+   fails that run (red in the Actions tab) without holding back the others. The `-locks` tags stay in
+   `perconalab/valkey`: delete old ones by hand from time to time (Docker Hub, Tags).
 
 Merge (or close) the relock PR once its release build is through: while it is open the watch starts no other relock
 of that series, and after 2 days its Slack message turns red. Lock changes reach `perconalab` without a review; the
 approval before `percona` is the human check, so set `APPROVERS` on the release job.
 
-Credentials: the watch needs none. `AUTO_RELOCK` uses `GITHUB_API_TOKEN`, the Percona-Lab GitHub token Jenkins
-already holds; its account needs write access to this repository. The token is shared with other jobs and reaches
-other repositories, so protect `main` with a branch rule it cannot bypass: it can then only push the
-`auto/relock-*` branches and `relock-*` tags and open PRs.
+Credentials: the watch needs none; `AUTO_RELOCK` and the release build of an artifact use the release ones
+(`hub.docker.com`, the cosign key) and no GitHub token. The repository settings the Action needs: Actions may
+create pull requests (Settings, Actions, General, "Allow GitHub Actions to create and approve pull requests"), and
+`main` is protected (a PR required, admins included), so nothing but a merged PR changes it. A PR opened with
+the Action's `GITHUB_TOKEN` starts no other workflow: a required status check on `main` would never pass on it.
+GitHub pauses
+scheduled workflows of a public repository after 60 days without activity: re-enable it in the Actions tab then.
 
 ## Setup
 
@@ -110,7 +133,6 @@ other repositories, so protect `main` with a branch rule it cannot bypass: it ca
    | `valkey-wolfi-ci-cosign-key` | Secret file | the CI `cosign.key` | incremental |
    | `valkey-wolfi-ci-cosign-password` | Secret text | its password | incremental |
    | `hub.docker.com` | Username with password | Docker Hub user and access token (Percona's existing one) | release, incremental |
-   | `GITHUB_API_TOKEN` | Secret text | the existing Percona-Lab GitHub token; its account needs write access to this repository | Hetzner release (`AUTO_RELOCK`) |
    | `AWS_CREDENTIALS_ID` | AWS credentials | S3 access to `CACHE_URL` | all |
 
    `jenkins/scripts/install-keys.sh` writes the keys to a key dir outside the workspace (the release keys to the
@@ -142,7 +164,7 @@ signatures). Set an S3 lifecycle rule on the prefix (e.g. 30 days) so unused cac
 
     make lint            # shellcheck, including jenkins/scripts
     make lint-jenkins    # jenkins-jobs test on the .yml files, Jenkins' declarative validator on the .groovy files
-    make test-unit       # tests/unit/{jenkins,cve-watch}.bats: the scripts with stubbed docker, curl, S3 and GitHub
+    make test-unit       # tests/unit/{jenkins,cve-watch,relock-handoff}.bats: the scripts with stubbed docker, curl, S3, GitHub, oras, cosign
 
 `make lint-jenkins` starts a throwaway Jenkins (pinned in `jenkins/tools.yaml`) on 127.0.0.1:8099 and installs the
 pipeline plugins on its first start, a few minutes; `KEEP=1` leaves it running for the next call.

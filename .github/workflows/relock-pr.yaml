@@ -1,0 +1,38 @@
+name: Relock PR
+
+# The automatic relock (jenkins/README.md, "CVE watch"): the AUTO_RELOCK build in Jenkins cannot write to GitHub, so
+# it hands the re-resolved lock files over as a signed artifact perconalab/valkey:relock-<series>-<stamp>-locks.
+# This workflow turns each new one into a branch, a tag and a pull request into main, with this run's own token
+# (jenkins/scripts/relock-handoff.sh pr): the signature is checked with keys/cosign.pub of main, and the commit must be
+# the very one the release build of the artifact built.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: relock-pr
+  cancel-in-progress: false
+
+jobs:
+  relock-pr:
+    name: Open relock PRs from perconalab/valkey
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          # no token in .git/config, where the tool containers could read it: the pushes get GH_TOKEN via GIT_ASKPASS
+          persist-credentials: false
+      - name: Open the PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: jenkins/scripts/relock-handoff.sh pr
