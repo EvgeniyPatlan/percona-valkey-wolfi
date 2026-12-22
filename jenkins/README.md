@@ -83,9 +83,10 @@ Merge (or close) the relock PR once its release build is through: while it is op
 of that series, and after 2 days its Slack message turns red. Lock changes reach `perconalab` without a review; the
 approval before `percona` is the human check, so set `APPROVERS` on the release job.
 
-Credentials: the watch needs none. `AUTO_RELOCK` needs `valkey-wolfi-github-token`: a fine-grained GitHub token
-limited to this repository, with *Contents* and *Pull requests* read and write and an expiry. Protect `main` with a
-branch rule the token cannot bypass, so it can only push the `auto/relock-*` branches and `relock-*` tags.
+Credentials: the watch needs none. `AUTO_RELOCK` uses `GITHUB_API_TOKEN`, the Percona-Lab GitHub token Jenkins
+already holds; its account needs write access to this repository. The token is shared with other jobs and reaches
+other repositories, so protect `main` with a branch rule it cannot bypass: it can then only push the
+`auto/relock-*` branches and `relock-*` tags and open PRs.
 
 ## Setup
 
@@ -109,7 +110,7 @@ branch rule the token cannot bypass, so it can only push the `auto/relock-*` bra
    | `valkey-wolfi-ci-cosign-key` | Secret file | the CI `cosign.key` | incremental |
    | `valkey-wolfi-ci-cosign-password` | Secret text | its password | incremental |
    | `hub.docker.com` | Username with password | Docker Hub user and access token (Percona's existing one) | release, incremental |
-   | `valkey-wolfi-github-token` | Secret text | fine-grained GitHub token, this repository, Contents + Pull requests read/write | Hetzner release (`AUTO_RELOCK`), CVE watch |
+   | `GITHUB_API_TOKEN` | Secret text | the existing Percona-Lab GitHub token; its account needs write access to this repository | Hetzner release (`AUTO_RELOCK`) |
    | `AWS_CREDENTIALS_ID` | AWS credentials | S3 access to `CACHE_URL` | all |
 
    `jenkins/scripts/install-keys.sh` writes the keys to a key dir outside the workspace (the release keys to the

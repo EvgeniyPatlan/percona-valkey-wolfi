@@ -9,11 +9,11 @@
       - build-discarder:
           num-to-keep: 30
       - github:
-          url: https://github.com/EvgeniyPatlan/percona-valkey-wolfi/
+          url: https://github.com/Percona-Lab/percona-valkey-wolfi/
     pipeline-scm:
       scm:
         - git:
-            url: https://github.com/EvgeniyPatlan/percona-valkey-wolfi.git
+            url: https://github.com/Percona-Lab/percona-valkey-wolfi.git
             branches:
               - 'main'
             wipe-workspace: false

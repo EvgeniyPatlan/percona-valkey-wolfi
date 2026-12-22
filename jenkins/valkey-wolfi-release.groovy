@@ -12,7 +12,7 @@ pipeline {
         label "${params.AGENT_LABEL ?: 'valkey-wolfi-x64'}"
     }
     parameters {
-        string(name: 'GIT_REPO', defaultValue: 'https://github.com/EvgeniyPatlan/percona-valkey-wolfi.git',
+        string(name: 'GIT_REPO', defaultValue: 'https://github.com/Percona-Lab/percona-valkey-wolfi.git',
             description: 'Repository to build')
         string(name: 'GIT_BRANCH', defaultValue: 'main', description: 'Branch or tag to build')
         // one choice per series/<series>/ (tests/unit/jenkins.bats keeps them in step); the first is the default
