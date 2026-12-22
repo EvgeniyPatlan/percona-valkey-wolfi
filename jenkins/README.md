@@ -45,6 +45,44 @@ choice, `lib@hetzner`, `#releases-ci`), without the S3 caches, and with a promot
 
 It needs the release credentials of the table below (not the CI or AWS ones) and `hub.docker.com`.
 
+### CVE watch: `hetzner-valkey-wolfi-cve-watch`
+
+A daily job (`rel/jenkins/valkey-wolfi-cve-watch.{yml,groovy}`, same branch) that keeps the released images from
+going stale behind their lock files:
+
+1. `jenkins/scripts/cve-watch.sh percona` resolves the moving tags of every series (`<series>-wolfi`,
+   `<series>-distroless-wolfi`, the bundle's `<series>-wolfi`) and scans those digests with grype and trivy, at every
+   severity, with the series' VEX documents. The images are public, so it needs no registry login. A series not
+   released yet is skipped; nothing scanned at all, or a registry error, fails the job. Each finding is sorted
+   (`cve-classify.py`, then `relock-check.py` against the Wolfi index and the committed lock files):
+
+   | Action | Meaning | What happens |
+   |---|---|---|
+   | relock | the fixed version of a Wolfi package is in the index | an automatic relock (below) |
+   | pending | fixed upstream, not in the Wolfi index yet | nothing: a relock would change no lock file |
+   | release | `main`'s lock files already have another version than the published image | Slack (red): release `main` |
+   | source | the fix is in one of our own `percona-valkey*` packages or a module compiled into a binary | Slack: a version or source change |
+   | nofix | no fixed version is known | Slack: wait, or a VEX statement |
+
+   The reports and `watch-findings.tsv` are archived; a summary goes to `#releases-ci`.
+2. For a series with a relock finding, unless `relock-pr.sh open` finds an automatic relock PR of that series open
+   (from a branch of this repository; a fork's branch of the same name does not count), it starts
+   `hetzner-valkey-wolfi` with `AUTO_RELOCK`.
+3. That build re-resolves the lock files. When a package version moved, `relock-pr.sh push` commits the lock files
+   to branch `auto/relock-<series>-<stamp>` and tag `relock-<series>-<stamp>`, opens a PR into `main` listing the
+   package versions that moved, and the build queues a release build of the tag: build, gates, push to
+   `perconalab`, trivy, then the approval before `percona` as usual. The rebuilt images keep their version tags
+   (`9.2.2-wolfi` moves to the new digest). When no package version moved, nothing is pushed and Slack says so; if
+   the PR cannot be opened, the branch and tag are deleted again.
+
+Merge (or close) the relock PR once its release build is through: while it is open the watch starts no other relock
+of that series, and after 2 days its Slack message turns red. Lock changes reach `perconalab` without a review; the
+approval before `percona` is the human check, so set `APPROVERS` on the release job.
+
+Credentials: the watch needs none. `AUTO_RELOCK` needs `valkey-wolfi-github-token`: a fine-grained GitHub token
+limited to this repository, with *Contents* and *Pull requests* read and write and an expiry. Protect `main` with a
+branch rule the token cannot bypass, so it can only push the `auto/relock-*` branches and `relock-*` tags.
+
 ## Setup
 
 1. **Agent**: an EC2 cloud template (spot) with the label `valkey-wolfi-x64` (each job's `AGENT_LABEL` parameter):
@@ -67,6 +105,7 @@ It needs the release credentials of the table below (not the CI or AWS ones) and
    | `valkey-wolfi-ci-cosign-key` | Secret file | the CI `cosign.key` | incremental |
    | `valkey-wolfi-ci-cosign-password` | Secret text | its password | incremental |
    | `hub.docker.com` | Username with password | Docker Hub user and access token (Percona's existing one) | release, incremental |
+   | `valkey-wolfi-github-token` | Secret text | fine-grained GitHub token, this repository, Contents + Pull requests read/write | Hetzner release (`AUTO_RELOCK`), CVE watch |
    | `AWS_CREDENTIALS_ID` | AWS credentials | S3 access to `CACHE_URL` | all |
 
    `jenkins/scripts/install-keys.sh` writes the keys to a key dir outside the workspace (the release keys to the
@@ -98,7 +137,7 @@ signatures). Set an S3 lifecycle rule on the prefix (e.g. 30 days) so unused cac
 
     make lint            # shellcheck, including jenkins/scripts
     make lint-jenkins    # jenkins-jobs test on the .yml files, Jenkins' declarative validator on the .groovy files
-    make test-unit       # tests/unit/jenkins.bats: the scripts with stubbed docker, curl and S3
+    make test-unit       # tests/unit/{jenkins,cve-watch}.bats: the scripts with stubbed docker, curl, S3 and GitHub
 
 `make lint-jenkins` starts a throwaway Jenkins (pinned in `jenkins/tools.yaml`) on 127.0.0.1:8099 and installs the
 pipeline plugins on its first start, a few minutes; `KEEP=1` leaves it running for the next call.

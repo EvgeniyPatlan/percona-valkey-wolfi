@@ -29,6 +29,15 @@ hub_repo() {
   esac
 }
 
+# series_tag <image> <series>: the moving tag of an image of a series, before the -wolfi suffix: <series>, or
+# <series>-distroless for the distroless image (scripts/apko-build.sh).
+series_tag() {
+  case $1 in
+    percona-valkey-distroless) echo "$2-distroless" ;;
+    *) echo "$2" ;;
+  esac
+}
+
 # known_image <image>: 0 if the image is in IMAGES.
 known_image() {
   local i
